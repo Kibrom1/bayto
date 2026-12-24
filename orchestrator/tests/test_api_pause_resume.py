@@ -267,3 +267,29 @@ async def test_extend_refuses_when_its_pull_request_is_already_open(client, live
     session_id = await _out_of_budget(live_sessionmaker, artifact={"pull_request": {"url": "https://example.test/pull/1"}})
     resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 5})
     assert resp.status_code == 409 and "https://example.test/pull/1" in resp.json()["detail"]["error"]["detail"]
+
+
+async def test_a_session_can_open_paused_and_take_documents_before_anyone_speaks(client, live_sessionmaker):
+    sid = await _make_session(live_sessionmaker, status="created")
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, sid)
+        (await db.get(Mode, row.mode_id)).name = "round-robin-test" if (FIXTURES / "round-robin-test.yaml").exists() else sorted(FIXTURES.glob("*.yaml"))[0].stem
+        task_id = row.task_id
+        await db.commit()
+    put = lambda: client.put(f"/tasks/{task_id}/attachments/file", params={"name": "a.md", "session_id": str(sid)}, content=b"The lease.")
+    assert (await put()).status_code == 409  # not open yet
+    resp = await client.post(f"/sessions/{sid}/start", json={"paused": True})
+    assert resp.status_code == 202 and resp.json()["session"]["status"] == "needs_human"
+    assert sid not in app.state.running_sessions and sid not in app.state.session_runtimes
+    async with live_sessionmaker() as db:
+        assert (await db.get(Session, sid)).started_at is None  # the room shows Start, not Resume
+    assert (await put()).status_code == 201
+    assert (await client.post(f"/sessions/{sid}/start")).status_code == 409
+    assert (await client.post(f"/sessions/{sid}/resume")).status_code == 202
+
+
+async def test_a_session_opened_paused_can_be_ended_without_a_write_up(client, live_sessionmaker):
+    sid = await _make_session(live_sessionmaker, status="created")
+    await client.post(f"/sessions/{sid}/start", json={"paused": True})
+    assert (await client.post(f"/sessions/{sid}/stop", json={"synthesize": True})).status_code == 202
+    assert await _db_status(live_sessionmaker, sid) == "finished"

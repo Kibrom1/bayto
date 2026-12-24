@@ -285,3 +285,6 @@ A sandbox is signed in with the person's Claude account, and Claude Code brings 
 
 ## 2026-12-24: attached documents are cached, but stay in the message
 Every turn is a new `claude` process, and only an identical beginning of the input is reused between them. Whole documents therefore go first, as their own block with a one-hour cache mark (`run_turn(..., reference=...)`), and the prompt follows. They are not put in the system prompt, which would cache just as well: text from files and web pages must not carry the system prompt's authority. Excerpts of long documents are chosen again for every turn, so they stay in the prompt and still cost full price. A seat on a gateway model gets one plain prompt. If Claude refuses the mark, the turn runs again without it, and the mark is not tried again until the app restarts.
+
+## 2026-12-24: a session can open paused, for documents
+Context is still added only from inside a session, never at setup. `POST /sessions/{id}/start {"paused": true}` opens the session as `needs_human` without a sandbox or a runner, which is a state that already accepts documents and notes; Resume launches it as usual. `started_at` stays empty until then, and that is how the room knows to say Start and not Resume. The task board shows such a session before older finished ones, because it waits for the person.

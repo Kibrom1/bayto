@@ -301,6 +301,25 @@ describe('BaytoRoom', () => {
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
   })
 
+  it('asks for documents and offers Start when the session was opened paused', async () => {
+    const body = JSON.stringify({ session: {
+      id: 'session-123', task_id: 't', mode_id: 'debate', status: 'needs_human', started_at: null, ended_at: null,
+      round: 0, budget: null, usage: { tokens_in: 0, tokens_out: 0, cost: 0 }, turn_counts: [] } })
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url) =>
+      new Response(String(url).includes('attachments') ? '[]' : body, { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    render(
+      <MemoryRouter initialEntries={['/sessions/session-123']}>
+        <Routes>
+          <Route path="/sessions/:sessionId" element={<BaytoRoom />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/add your documents under context, then press start/i, undefined, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.getByRole('tab', { name: /context/i })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('explains a failed start in one plain line and keeps the raw output behind Technical details', async () => {
     expect(friendlyFailure('while creating the sandbox (sbx env create): SandboxProviderError: boom')).toMatch(/sandbox/)
     expect(friendlyFailure('while creating the sandbox: SandboxCommandError: boom')).toMatch(/couldn't be created/)
@@ -325,7 +344,7 @@ describe('BaytoRoom', () => {
 
   it('lets you write a message while the session is paused', async () => {
     const body = JSON.stringify({ session: {
-      id: 'session-123', task_id: 't', mode_id: 'build', status: 'needs_human', started_at: null, ended_at: null,
+      id: 'session-123', task_id: 't', mode_id: 'build', status: 'needs_human', started_at: '2026-10-01T10:00:00Z', ended_at: null,
       round: 1, budget: null, usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [] } })
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
       new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })))
@@ -350,7 +369,7 @@ describe('BaytoRoom', () => {
 
   async function renderWithStatus(status: string) {
     const body = JSON.stringify({ session: {
-      id: 'session-123', task_id: 'task-1', mode_id: 'build', status, started_at: null, ended_at: null,
+      id: 'session-123', task_id: 'task-1', mode_id: 'build', status, started_at: '2026-10-01T10:00:00Z', ended_at: null,
       round: 1, budget: null, usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [] } })
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
       new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })))

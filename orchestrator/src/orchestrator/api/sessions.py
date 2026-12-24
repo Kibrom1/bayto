@@ -301,10 +301,15 @@ async def _refuse_if_task_busy(db, row) -> None:
 
 # ---------------------------------------------------------------- POST /sessions/{id}/start
 
+class StartRequest(BaseModel):
+    paused: bool = False  # open the room without letting anybody speak, so that documents can be added first
+
+
 @router.post("/sessions/{session_id}/start", status_code=202)
 async def start_session(
     session_id: uuid.UUID,
     request: Request,
+    req: StartRequest | None = None,
     sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
     sandbox_provider=Depends(get_sandbox_provider),
     summarizer=Depends(get_summarizer),
@@ -330,6 +335,13 @@ async def start_session(
             raise HTTPException(409, detail=_error("invalid_transition",
                                                      f"cannot start a session in status {row.status!r}"))
         await _refuse_if_task_busy(db, row)
+        if req is not None and req.paused:
+            # Nothing to launch yet: Resume does that. Until then the room is open for documents and notes.
+            row.status = STATUS_NEEDS_HUMAN
+            audit.emit(action="session.paused", summary="Opened the session paused, before the first turn",
+                       task_id=row.task_id, session_id=session_id, subject_type="session", subject_id=session_id)
+            await db.commit()
+            return {"session": {"id": str(session_id), "status": STATUS_NEEDS_HUMAN}}
         row.status = STATUS_STARTING
         await db.commit()
 

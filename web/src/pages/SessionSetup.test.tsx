@@ -75,6 +75,19 @@ describe('SessionSetup', () => {
     expect(removed[0]).toMatch(/\/sessions\/s9$/)
   })
 
+  it('opens the room paused when documents are to be added first', async () => {
+    const user = userEvent.setup()
+    mockApi()
+    renderSetup()
+    await user.click((await screen.findAllByRole('button', { name: /add to roster/i }))[0])
+    await user.click(screen.getAllByRole('button', { name: /add to roster/i })[0])
+    await user.click(screen.getByRole('checkbox', { name: /wait for my documents/i }))
+    await user.click(screen.getByRole('button', { name: /start session/i }))
+    await screen.findByText('room page')
+    const start = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith('/sessions/s9/start'))!
+    expect(JSON.parse(String(start[1]?.body))).toEqual({ paused: true })
+  })
+
   it('shows the explorer, builds a roster and updates the estimate', async () => {
     const user = userEvent.setup()
     mockApi()
