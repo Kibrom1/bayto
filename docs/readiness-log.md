@@ -36,13 +36,13 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
-| 2026-12-23 | A new session of a task saw the team's messages, state and long-lived seats of earlier sessions (shared sandbox) | high | `begin_session` ends the old seats and moves their files to `~/.bayto-sessions` in the sandbox, once per session; Resume and restart change nothing | `test_sandbox_sessions.py` | uncommitted |
-| 2026-12-23 | A task's running sandbox was reused whatever team the next session asked for: old models and briefs, no seat for a new role, the wrong repository mounted (Continue as Build) | high | `sandbox.team` records what it was built from; a session it does not fit rebuilds it | `test_a_session_with_another_team_gets_the_sandbox_rebuilt`, `test_team_fits` | uncommitted |
-| 2026-12-23 | A turn that hangs had no time limit | medium | streamed turns stop after `BAYTO_TURN_TIMEOUT_SECONDS` (default 3600) and pause with the reason, without a retry | `test_turn_time_limit.py` | uncommitted |
-| 2026-12-23 | An abandoned turn (limit, Pause, Stop) kept running inside the sandbox after its host client was ended | medium | the turn records its PID and is ended inside the sandbox | `test_a_cancelled_turn_is_ended_inside_the_sandbox_too`, `test_kill_turn_ends_claude_only` (Linux) | uncommitted |
-| 2026-12-23 | `sbx` probes, notify, stop, remove and `ls` had no time limit; a stuck `sbx` hung start-up | medium | every call has one | `SessionRunner` in `test_sandbox_sessions.py` | uncommitted |
-| 2026-12-23 | Deleting a task that has a sandbox row failed with a foreign key error | medium | the sandbox is removed (best effort) and its row deleted | `test_deleting_a_task_removes_its_sandbox_and_survives_a_failing_sbx` | uncommitted |
-| 2026-12-23 | Start-up showed the step but not how long it had run; an expired sandbox login was shown as "sandbox couldn't be created" | low | `stage_seconds` on `GET /sessions/{id}`, shown in the room; its own banner text | `BaytoRoom.test.tsx` | uncommitted |
+| 2026-12-23 | A new session of a task saw the team's messages, state and long-lived seats of earlier sessions (shared sandbox) | high | `begin_session` ends the old seats and moves their files to `~/.bayto-sessions` in the sandbox, once per session; Resume and restart change nothing | `test_sandbox_sessions.py` | #250 |
+| 2026-12-23 | A task's running sandbox was reused whatever team the next session asked for: old models and briefs, no seat for a new role, the wrong repository mounted (Continue as Build) | high | `sandbox.team` records what it was built from; a session it does not fit rebuilds it | `test_a_session_with_another_team_gets_the_sandbox_rebuilt`, `test_team_fits` | #250 |
+| 2026-12-23 | A turn that hangs had no time limit | medium | streamed turns stop after `BAYTO_TURN_TIMEOUT_SECONDS` (default 3600) and pause with the reason, without a retry | `test_turn_time_limit.py` | #250 |
+| 2026-12-23 | An abandoned turn (limit, Pause, Stop) kept running inside the sandbox after its host client was ended | medium | the turn records its PID and is ended inside the sandbox | `test_a_cancelled_turn_is_ended_inside_the_sandbox_too`, `test_kill_turn_ends_claude_only` (Linux) | #250 |
+| 2026-12-23 | `sbx` probes, notify, stop, remove and `ls` had no time limit; a stuck `sbx` hung start-up | medium | every call has one | `SessionRunner` in `test_sandbox_sessions.py` | #250 |
+| 2026-12-23 | Deleting a task that has a sandbox row failed with a foreign key error | medium | the sandbox is removed (best effort) and its row deleted | `test_deleting_a_task_removes_its_sandbox_and_survives_a_failing_sbx` | #250 |
+| 2026-12-23 | Start-up showed the step but not how long it had run; an expired sandbox login was shown as "sandbox couldn't be created" | low | `stage_seconds` on `GET /sessions/{id}`, shown in the room; its own banner text | `BaytoRoom.test.tsx` | #250 |
 | 2026-11-05 | Sandbox `claude` login expiry was only discovered on the first turn | medium | `check_login` probes it at start | `test_local_sandbox.py` | 68da80b |
 | 2026-11-02 | Build seats worked on a stale local `main`, so fixed issues were found again | medium | `readiness-loop.py --repo` fast-forwards the Build repo before each round | `scripts/tests` | #245 |
 | 2026-11-02 | `handoff wait --to <typo>` waited out the whole timeout; `wait --interval -1/nan/inf` crashed; extra arguments to `ack`/`claim`/`stage`/`reports` were silently ignored | medium | unknown roles, bad timings and extra arguments exit 2 with a `handoff:` message before anything is written | `test_wait_unknown_role_is_a_usage_error`, `test_wait_bad_interval_or_timeout_is_a_usage_error`, `test_latest_report_unknown_role_is_a_usage_error`, `test_extra_arguments_are_usage_errors` | #247 |
@@ -61,9 +61,15 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Severity | Issue | Evidence | Suggested fix |
 |---|---|---|---|
-| medium | The 2026-12-23 sandbox changes (clean session, rebuild for another team, ending a turn in the sandbox) have not run against a real `sbx` sandbox | Tests use a fake `sbx`; the scripts ran in a plain Linux container | One live check: discussion, then Continue as Build on the same task, then Pause mid-turn |
-| medium | A rebuilt sandbox may need its own `claude` login again | Not verified; `check_login` fails the start with the command to run if so | Confirm in the live check; if so, carry the login over |
+| medium | A discussion on a task with a workspace is given this project's repository, not the task's, so it can report the task's files as missing, and that carries into Continue as Build | Live 2026-12-24: the Build Architect called an earlier "no files found" note stale. In another live run it reported `blocked` after a Resume; that transcript was not kept, so the link is a guess | Mount the task's repository read-only for discussions, or tell the seats they cannot see it |
 
 ## Findings from research and design sessions
 
 (Researcher, UX Designer, Security Reviewer, QA Tester and E2E Tester add dated notes here.)
+
+- 2026-12-24, live check of #250 on `sbx` v0.45.0-rc2 with real agents: a two-seat debate, Continue as Build on the same task
+  (sandbox rebuilt in about 6 s, clean inbox), Pause during the architect's turn, Resume to `build_complete`, then deleting
+  the task and its sandbox. All passed in the second full run; in the first the architect reported `blocked` (see Open).
+  Ending a turn inside the sandbox was checked with a stand-in for `claude`; the one-hour limit has not been reached live.
+- 2026-12-24: every local sandbox shares one Claude login, stored by `sbx`. It is separate from the host's `claude` login and
+  expires separately. `/login` in any one sandbox renews it for all, so a rebuilt sandbox does not need its own.
