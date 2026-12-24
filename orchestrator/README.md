@@ -250,7 +250,7 @@ uv run uvicorn orchestrator.app:app --port 8000
   after editing an agent template or a `modes/*.yaml` file. Upserts `Agent`/`Mode` rows by natural
   key (`name`) via `INSERT ... ON CONFLICT ... DO UPDATE`, which needed a new migration adding a real
   unique constraint on both columns (`uq_agent_name`/`uq_mode_name` — Postgres has no implicit one to
-  use as the conflict target). Six `Agent` rows (`kind="native"`, uniform `model="claude-sonnet-5"`,
+  use as the conflict target). Six `Agent` rows (`kind="native"`, all on the catalogue's default model,
   product-owner-confirmed `system_prompt`/`stance`): Architect, Security Reviewer, PM, Lawyer,
   Customer, Historian. Three `Mode` rows matching the checked-in `modes/{open-chat,debate,
   brainstorm}.yaml` files (never the other way around — `modes_registry.resolve_mode` always

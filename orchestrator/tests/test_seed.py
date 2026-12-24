@@ -4,6 +4,7 @@ relies on needs a real unique constraint -- see the M2.11 migration and docs/dec
 No live Anthropic/sbx call anywhere in this module -- pure insert/select round-trips."""
 from sqlalchemy import select
 
+from orchestrator.models_catalog import default_model_id
 from orchestrator.models import Agent, Mode
 from orchestrator.seed import AGENT_TEMPLATES, SEEDED_MODE_NAMES, seed_agents, seed_modes
 
@@ -23,7 +24,7 @@ async def test_seed_agents_inserts_all_six_templates_with_the_expected_shape(liv
     assert architect.kind == "native"
     assert architect.role == "architect"
     assert architect.stance == "pragmatist"
-    assert architect.model == "claude-sonnet-5"
+    assert {r.model for r in rows} == {default_model_id()}
     assert "tradeoffs" in architect.system_prompt
     assert by_name["Historian"].stance == "devil's advocate"
 

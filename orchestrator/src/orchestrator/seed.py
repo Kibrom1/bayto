@@ -34,12 +34,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db import get_sessionmaker
 from .models import Agent, Mode
+from .models_catalog import default_model_id
 from .modes_registry import modes_dir
 
 # Larger-model tier per docs/product-design.md's cost-routing split ("larger models only for
 # substantive turns and final synthesis") -- differentiated per-persona tiers are deferred
 # until there's real per-persona cost/quality usage data (product-owner-confirmed).
-AGENT_MODEL = "claude-sonnet-5"
+# The catalogue's default, so the two cannot name different models.
+AGENT_MODEL = default_model_id()
 
 AGENT_TEMPLATES = [
     dict(
