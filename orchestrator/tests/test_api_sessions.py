@@ -235,15 +235,11 @@ async def test_start_fails_fast_with_the_reason_when_the_sandbox_login_is_expire
     assert sandbox_provider.started_teams == []  # no seat was started to wait out its acknowledgement
 
 
-def test_a_streamed_build_does_not_start_the_long_lived_seats_but_everything_else_does():
+def test_streamed_turns_do_not_start_the_long_lived_seats():
     from types import SimpleNamespace as NS
     from orchestrator.api.runtime import should_start_team
-    build, chat = NS(floor_policy="pipeline"), NS(floor_policy="round-robin")
-    streaming, plain = NS(supports_streaming=True), NS(supports_streaming=False)
-    assert not should_start_team(build, streaming)
-    assert should_start_team(build, plain)       # without streaming Build pauses, but the team stays as it was
-    assert should_start_team(chat, streaming)    # a discussion's fallback wakes a seat
-    assert should_start_team(chat, plain)
+    assert not should_start_team(NS(supports_streaming=True))
+    assert should_start_team(NS(supports_streaming=False))
 
 
 async def test_start_runs_the_session_to_completion(client, live_sessionmaker, tmp_path):
@@ -1412,8 +1408,9 @@ async def test_a_launch_hands_the_sandbox_to_the_session_before_the_team_starts(
 
 # ---- a discussion reads the task's own repository
 
-async def _discuss(client, sm, tmp_path, *, make_repo=True, tools=()):
+async def _discuss(client, sm, tmp_path, *, make_repo=True, tools=(), streaming=False):
     provider = FakeSandboxProvider()
+    provider.supports_streaming = streaming
     seats = []
     original = provider.create
 
@@ -1450,3 +1447,13 @@ async def test_a_discussion_whose_repository_is_gone_says_so(client, live_sessio
     provider, _, sid = await _discuss(client, live_sessionmaker, tmp_path, make_repo=False)
     row = await _wait_for_status(live_sessionmaker, sid, "failed")
     assert "is not there any more" in row.failure_reason and provider.workspaces == []
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_discussion_seats_may_message_each_other_only_without_streamed_turns(
+        client, live_sessionmaker, tmp_path, streaming):
+    from orchestrator.build_policy import MESSAGING_DENY
+    provider, _, sid = await _discuss(client, live_sessionmaker, tmp_path, streaming=streaming)
+    await _wait_for_status(live_sessionmaker, sid, "active")
+    assert all(s.deny == (MESSAGING_DENY if streaming else ()) for s in provider.seats)
+    assert bool(provider.started_teams) is not streaming

@@ -43,7 +43,7 @@ from ..conversation import OrchestratorConversation
 from ..floor import PipelineFloorPolicy, RaiseHandFloorPolicy, RoundRobinFloorPolicy, StopRulesConfig
 from ..floor.scorer import HandRaiseScorer
 from ..mirror import MessageMirror
-from ..build_policy import build_seat_tools, discussion_tools
+from ..build_policy import MESSAGING_DENY, build_seat_tools, discussion_tools
 from ..git_guard import save_baseline
 from ..workspace import build_branch_name, discussion_repo, prepare_branch
 from ..models import Agent, Mode, Session, SessionAgent, Task, TaskAttachment
@@ -189,12 +189,12 @@ class SessionRuntime:
     runner_task: asyncio.Task
 
 
-def should_start_team(mode_config, sandbox_provider) -> bool:
-    """Whether the sandbox's long-lived seats need to run. A streamed Build turn is a fresh `claude -p` that reads only
-    files the launcher already put in the sandbox (roles, tool flags, team.tsv), and Build seats may not use `crew` or
-    `handoff`, so nothing ever wakes a seat. Starting them costs a process boot and one model call per seat,
-    plus up to two minutes of acknowledgement waiting each. Discussion modes keep them: their fallback wakes a seat."""
-    return not (mode_config.floor_policy == "pipeline" and getattr(sandbox_provider, "supports_streaming", False))
+def should_start_team(sandbox_provider) -> bool:
+    """Whether the sandbox's long-lived seats need to run. A streamed turn is a fresh `claude -p` that reads only files
+    the launcher already put in the sandbox (roles, tool flags, team.tsv), and its seat may not use `crew` or `handoff`,
+    so nothing ever wakes a seat. Starting them costs a process boot and one model call per seat, plus up to two minutes
+    of acknowledgement waiting each."""
+    return not getattr(sandbox_provider, "supports_streaming", False)
 
 
 async def launch_runner(
@@ -254,18 +254,21 @@ async def launch_runner(
             set_stage(session_id, "creating the sandbox (sbx env create)")
         elif mode_config.floor_policy != "pipeline":
             repo_path = await asyncio.to_thread(discussion_repo, workspace)
-            seats = [replace(s, tools=discussion_tools(s.tools)) for s in seats]
+            # Without streamed turns a seat can only answer through `crew`, so it keeps it there.
+            quiet = MESSAGING_DENY if getattr(sandbox_provider, "supports_streaming", False) else ()
+            seats = [replace(s, tools=discussion_tools(s.tools), deny=tuple(dict.fromkeys((*s.deny, *quiet))))
+                     for s in seats]
         sandbox = await sandbox_provider.create(
             task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
         set_stage(session_id, "checking the claude login inside the sandbox")
         await sandbox_provider.check_login(sandbox)
         set_stage(session_id, "giving the session a clean team inbox")
         await sandbox_provider.begin_session(sandbox, session_id)
-        if should_start_team(mode_config, sandbox_provider):
+        if should_start_team(sandbox_provider):
             set_stage(session_id, "starting the agent team in the sandbox")
             await sandbox_provider.start_team(sandbox)
         else:
-            log.info("session %s: Build runs fresh streamed turns, so the long-lived seats are not started", session_id)
+            log.info("session %s: turns are fresh streamed runs, so the long-lived seats are not started", session_id)
         clear_stage(session_id)
 
         transport = FileTransport(session_dir)

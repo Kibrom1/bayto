@@ -40,7 +40,7 @@ answers `503 not_configured` naming the missing variable (and the server logs a 
 | `BAYTO_SBXENV` | `envs/team.sbxenv.yaml` | `sbx` environment spec used for team sandboxes |
 | `BAYTO_SBX_CREATE_TIMEOUT` | `900` | Seconds to wait for `sbx env create` |
 | `BAYTO_PROVISION` | `1` | `0` falls back to a bare `sbx env create` (no team tools; debugging only) |
-| `BAYTO_STREAMING_TURNS` | off | `1` streams turn deltas to the room as they are produced |
+| `BAYTO_STREAMING_TURNS` | off | `1` streams turn deltas to the room as they are produced; every turn is a fresh `claude -p`, and no long-lived seats run |
 | `BAYTO_TURN_TIMEOUT_SECONDS` | `3600` | Longest one streamed turn may run before it is stopped and the session pauses; `0` for no limit |
 | `BAYTO_TRACE_CONSOLE` | off | `1` prints OpenTelemetry spans to the console |
 
@@ -114,7 +114,7 @@ uv run uvicorn orchestrator.app:app --port 8000
   over), collects hand-raises (the Haiku scorer merged with self-emitted `kind="hand-raise"`
   messages — see `docs/decisions.md` for the wire convention this needed), calls `policy.next()`,
   and dispatches the `FloorDecision`: `Grant` sends the assignment + wakes the role (M2.4's
-  `SandboxProvider.wake_role`) and awaits a pubsub-pushed response with a timeout/retry/escalate
+  `SandboxProvider.wake_role`; with streamed turns it runs `run_turn` instead and wakes no one) and awaits a pubsub-pushed response with a timeout/retry/escalate
   policy, `Converged`/other stop triggers run final synthesis, `AskHuman` pauses (no synthesis —
   see `docs/decisions.md` for why this is NOT the same as the other stop triggers), `Parallel` is an
   explicit not-yet-supported stub. `summarizer.py`: `Summarizer`/`AnthropicSummarizer`/

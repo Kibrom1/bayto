@@ -1275,6 +1275,29 @@ async def test_build_without_streamed_turns_pauses_with_the_setting_to_change(tm
     assert any("BAYTO_STREAMING_TURNS=1" in b for b in bodies)
 
 
+async def _streamed_discussion(live_sessionmaker, tmp_path, replies):
+    session_id = await _make_session(live_sessionmaker)
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    runner, _, mirror, sandbox = mk_runner(
+        tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+        mode=mk_mode_config(), policy=RoundRobinFloorPolicy())
+    _stream_build_seats(runner, mirror, sandbox, {"a": replies})
+    return runner, sandbox
+
+
+async def test_a_streamed_discussion_retries_fresh_and_tells_the_seat_its_reply_is_public(tmp_path, live_sessionmaker):
+    runner, sandbox = await _streamed_discussion(live_sessionmaker, tmp_path, [None, "Ship it, because."])
+    await runner.run_once()
+    assert sandbox.turns == ["a", "a"] and sandbox.woken == []
+    assert "everyone in the discussion reads it" in sandbox.prompts[0]
+
+
+async def test_a_streamed_discussion_pauses_when_the_retry_fails_too(tmp_path, live_sessionmaker):
+    runner, sandbox = await _streamed_discussion(live_sessionmaker, tmp_path, [None, None])
+    result = await _run_to_stop(runner)
+    assert result.reason == "needs_human" and sandbox.turns == ["a"] * 2 and sandbox.woken == []
+
+
 # ---- A human message sent mid-session reaches the agents' prompts
 
 async def _human_says(runner, mirror, body, to=("*",)):

@@ -48,11 +48,10 @@ class FailingStreaming(FakeStreamingProvider):
         yield  # pragma: no cover  (makes this an async generator)
 
 
-async def test_the_second_failure_in_a_row_pauses_the_session_with_the_reason(tmp_path, live_sessionmaker):
+async def test_a_turn_that_fails_twice_pauses_the_session_with_the_reason(tmp_path, live_sessionmaker):
     session_id, runner, mirror, _ = await _setup(tmp_path, live_sessionmaker, [[]], fallback=False)
     provider = FailingStreaming([])
     runner._sandbox_provider = provider
-    runner._stream_failures["a"] = (1, "earlier failure")  # the previous turn also failed
     await _turn(runner, mirror)
 
     assert provider.woken == []  # no waiting on the file path for a seat that cannot run
@@ -60,6 +59,7 @@ async def test_the_second_failure_in_a_row_pauses_the_session_with_the_reason(tm
     async with live_sessionmaker() as db:
         row = await db.get(Session, session_id)
         msgs = (await db.execute(select(MessageRow).where(MessageRow.session_id == session_id))).scalars().all()
+    assert len(provider.prompts) == 2  # one fresh retry, no more
     assert row.status == "needs_human"
     assert any("could not run its turn 2 times in a row" in m.body and "selected model" in m.body for m in msgs)
 
