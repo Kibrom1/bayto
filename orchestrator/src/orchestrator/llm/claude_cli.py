@@ -246,8 +246,13 @@ class ClaudeCliClient:
             raise ClaudeCliError(f"`{self._binary}` not found on PATH; install Claude Code and log in "
                                  "(or set BAYTO_CLAUDE_BIN)")
         env = {k: v for k, v in child_env(extra_env).items() if k != "ANTHROPIC_API_KEY"}
+        # The person's own CLAUDE.md, plugins and hooks are for their coding, not for what a team concludes.
+        env["CLAUDE_CODE_SAFE_MODE"] = "1"
         argv = [self._binary, "-p", prompt, "--model", model, "--output-format", "json",
-                "--append-system-prompt", f"{system}\n\n{_OWN_FOLDER_NOTE}", "--max-turns", "1", "--tools", ""]
+                # In place of the coding instructions, which cost about 2,000 tokens on every call. No session file
+                # either: each call used to leave a folder in ~/.claude/projects.
+                "--system-prompt", f"{system}\n\n{_OWN_FOLDER_NOTE}", "--no-session-persistence",
+                "--max-turns", "1", "--tools", ""]
         # Run from an empty directory so no project CLAUDE.md or settings leak into the moderator.
         with tempfile.TemporaryDirectory(prefix="bayto-mod-") as cwd:
             proc = await asyncio.create_subprocess_exec(

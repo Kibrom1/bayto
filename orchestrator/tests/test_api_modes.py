@@ -62,3 +62,38 @@ async def test_list_modes_skips_a_mode_with_broken_yaml(live_sessionmaker, monke
     body = resp.json()
     assert len(body) == 1
     assert body[0]["id"] == str(ok.id)
+
+
+async def test_a_mode_says_what_its_past_sessions_cost(live_sessionmaker, monkeypatch):
+    """The setup page guessed $12 for Builds that cost about $0.60."""
+    from datetime import datetime, timedelta, timezone
+    from orchestrator.models import Agent, Session, SessionAgent, Task, UsageLedger
+    monkeypatch.setenv("BAYTO_MODES_DIR", str(FIXTURES_DIR))
+    mode = await _make_mode(live_sessionmaker, "round-robin-test")
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    async def add(cost, reason, n):
+        async with live_sessionmaker() as db:
+            task = Task(title="t", output_type="text")
+            seats = [Agent(kind="native", name=f"{role}{n}", role=role) for role in ("a", "b")]
+            db.add_all([task, *seats])
+            await db.flush()
+            row = Session(task_id=task.id, mode_id=mode.id, status="finished", stop_reason=reason, ended_at=start + timedelta(hours=n))
+            db.add(row)
+            await db.flush()
+            db.add_all([SessionAgent(session_id=row.id, agent_id=s.id, seat_order=i) for i, s in enumerate(seats)])
+            db.add_all([UsageLedger(session_id=row.id, tokens_in=1, tokens_out=1, cost=cost / 2) for _ in range(2)])
+            await db.commit()
+
+    async def past():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            [body] = [m for m in (await client.get("/modes")).json() if m["id"] == str(mode.id)]
+        return body["past_cost"]
+
+    await add(1.0, "staleness", 1)
+    await add(1.2, "max_rounds", 2)
+    await add(0.1, "budget_exceeded", 3)  # cut short: not what a session costs
+    await add(0.1, "user_stop", 4)
+    assert await past() is None  # two whole sessions are not enough to go by
+    await add(4.0, "converged", 5)
+    assert await past() == {"sessions": 3, "per_seat": 0.6, "low": 1.0, "high": 4.0}
