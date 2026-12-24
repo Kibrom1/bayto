@@ -23,18 +23,27 @@ def _body(text: str) -> str:
     return _VERDICT_LINE.sub("", text or "").strip()
 
 
-def evidence_from_report(text: str) -> dict | None:
-    """The tester's own words, reduced to {command, exit_code, tail}; None if it showed nothing runnable."""
+def evidence_from_report(text: str, test_command: str | None = None) -> dict | None:
+    """The tester's own words, reduced to {command, exit_code, tail}; None if it showed nothing runnable. The command is
+    the task's own test command when the report names it, or else the one with an exit code on its line: the first thing
+    in backticks is often a function name."""
     body = _body(text)
     codes = _EXIT_RE.findall(body)
-    cmd = _BACKTICK.search(body)
-    if not codes and not cmd:
+    lines = [line for line in body.splitlines() if _BACKTICK.search(line)]
+    named = [line for line in lines if test_command and test_command in _BACKTICK.findall(line)]
+    line = next(iter([x for x in named if _EXIT_RE.search(x)] or named or [x for x in lines if _EXIT_RE.search(x)] or lines), None)
+    if not codes and line is None:
         return None
-    if cmd is None and (m := re.search(r"^\s*\$ (.+)$", body, re.MULTILINE)):
-        command = m.group(1).strip()
+    if named:
+        command = test_command
+    elif line is not None:
+        command = _BACKTICK.search(line).group(1).strip()
     else:
-        command = cmd.group(1).strip() if cmd else None
-    return {"command": command, "exit_code": int(codes[-1]) if codes else None,
+        m = re.search(r"^\s*\$ (.+)$", body, re.MULTILINE)
+        command = m.group(1).strip() if m else None
+    on_line = _EXIT_RE.findall(line) if line else []
+    code = on_line[0] if on_line else codes[-1] if codes else None
+    return {"command": command, "exit_code": int(code) if code is not None else None,
             "tail": "\n".join(body.splitlines()[-TAIL_LINES:])}
 
 
@@ -67,7 +76,9 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
     complete = stop_reason == "build_complete"
     open_issues = []
     if not complete:
-        open_issues.append(f"The session ended early ({stop_reason}); review the branch before trusting it.")
+        why = {"budget_exceeded": "its budget ran out", "user_stop": "it was stopped by hand"}.get(
+            stop_reason, stop_reason.replace("_", " ").replace("-", " "))
+        open_issues.append(f"The session ended early ({why}); review the branch before trusting it.")
     if not changes["commits"]:
         open_issues.append("No commits landed on the branch.")
     edited, new = uncommitted_on(workspace["repo_path"], branch)
@@ -85,7 +96,7 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
         "base_branch": workspace.get("base_branch", "main"),
         "switch_command": f"git switch {branch}",
         **changes,
-        "tests": evidence_from_report(tester) if tester is not None else None,
+        "tests": evidence_from_report(tester, workspace.get("test_command")) if tester is not None else None,
         "test_command": workspace.get("test_command"),
         "allowed_commands": workspace.get("allowed_commands") or [],
         "review": review_from_report(reviewer) if reviewer is not None else None,

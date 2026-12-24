@@ -51,7 +51,7 @@ from acp.floor import HandRaise, Reason
 from acp.modes import ModeConfig
 from opentelemetry import trace
 from pydantic import BaseModel
-from sqlalchemy import any_, func, select
+from sqlalchemy import any_, delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ..conversation import OrchestratorConversation
@@ -197,7 +197,7 @@ def cost_warnings(turn_cost: float | None, total_cost: float, max_cost: float | 
         out.append(f"That turn cost ${turn_cost:.2f}, {turn_cost / max_cost:.0%} of the ${max_cost:.2f} budget.")
     if not total_already_warned and total_cost >= _TOTAL_SHARE_WARN * max_cost:
         out.append(f"The session has used ${total_cost:.2f} of its ${max_cost:.2f} budget "
-                   f"({total_cost / max_cost:.0%}). It stops when the budget is reached.")
+                   f"({total_cost / max_cost:.0%}). It stops before a turn that would go over, and writes its answer first.")
     return out
 
 
@@ -1653,6 +1653,8 @@ class ModeratorRunner:
                                                     f"({type(exc).__name__}: {str(exc)[:300]}). {again}")
                 return
 
+            # A session that was continued with a higher budget has results from its first ending: these replace them.
+            await session.execute(delete(Artifact).where(Artifact.session_id == self._session_id))
             session.add(Artifact(session_id=self._session_id, type="synthesis",
                                   content_json=result.content_json, source_turn_ids=result.source_turn_ids))
             if self._pipeline:
@@ -1694,6 +1696,8 @@ class ModeratorRunner:
                 summary=(synthesis or {}).get("summary") if isinstance(synthesis, dict) else None,
                 guard_file=self._git_guard_file)
             if content is not None:
+                await session.execute(delete(Artifact).where(Artifact.session_id == self._session_id,
+                                                              Artifact.type == "change_set"))
                 session.add(Artifact(session_id=self._session_id, type="change_set", content_json=content,
                                       source_turn_ids=[t.id for t in turn_rows]))
         except Exception:

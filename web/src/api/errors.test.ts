@@ -5,7 +5,7 @@ const res = (body: unknown, status = 400) => new Response(JSON.stringify(body), 
 
 describe('parseError', () => {
   it('reads the orchestrator error shape', async () => {
-    expect(await parseError(res({ detail: { error: { code: 'not_found', detail: 'session not found' } } }))).toBe('session not found')
+    expect(await parseError(res({ detail: { error: { code: 'not_found', detail: 'session not found' } } }))).toBe('Session not found')
   })
   it('flattens FastAPI validation errors', async () => {
     const body = { detail: [{ loc: ['path', 'session_id'], msg: 'Input should be a valid UUID' }, { loc: ['body', 'title'], msg: 'too short' }] }
@@ -15,11 +15,14 @@ describe('parseError', () => {
     expect(await parseError(res({ detail: 'nope' }))).toBe('nope')
     expect(await parseError(new Response('<html>', { status: 400, statusText: 'Bad Request' }))).toBe('Bad Request')
   })
+  it('always has something to say', async () => {
+    expect(await parseError(new Response('', { status: 500 }))).toBe('Something went wrong (error 500).')
+  })
   it('says the API is not running for a bodyless proxy error', async () => {
     for (const status of [502, 503, 504]) {
       expect(await parseError(new Response('', { status, statusText: 'Bad Gateway' }))).toBe(API_DOWN)
     }
-    expect(isApiDown(`GET /tasks failed: 502 ${API_DOWN}`)).toBe(true)
+    expect(isApiDown(`Could not load: ${API_DOWN}`)).toBe(true)
     expect(isApiDown('session not found')).toBe(false)
   })
   it('keeps the orchestrator own 503 message', async () => {

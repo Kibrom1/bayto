@@ -1400,7 +1400,7 @@ def test_cost_warnings_only_fire_when_spend_is_high():
     big_turn = w(4.0, 5.0, 15.0, False)
     assert len(big_turn) == 1 and "$4.00" in big_turn[0] and "27%" in big_turn[0]
     total = w(0.2, 12.5, 15.0, False)
-    assert len(total) == 1 and "83%" in total[0] and "stops when the budget is reached" in total[0]
+    assert len(total) == 1 and "83%" in total[0] and "stops before a turn that would go over" in total[0]
     assert w(0.2, 13.0, 15.0, True) == []                       # the running-total warning is given once
     assert len(w(5.0, 14.0, 15.0, False)) == 2                   # both can apply to one turn
 
@@ -1754,3 +1754,21 @@ async def test_a_discussion_that_runs_out_of_budget_still_gets_its_write_up_with
         row = await session.get(Session, session_id)
         types = (await session.execute(select(Artifact.type).where(Artifact.session_id == session_id))).scalars().all()
     assert (row.status, row.stop_reason, types) == ("finished", "budget_exceeded", ["synthesis"])
+
+
+async def test_a_new_write_up_replaces_the_one_from_an_earlier_ending(tmp_path, live_sessionmaker):
+    """A session continued with a higher budget ends twice; the room and the export show one result."""
+    session_id = await _make_session(live_sessionmaker, budget={"max_cost": 1.0})
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    await _add_turns(live_sessionmaker, session_id, [("a", 1, 0.4)])
+    async with live_sessionmaker() as session:
+        for type_ in ("synthesis", "minority_report"):
+            session.add(Artifact(session_id=session_id, type=type_, content_json={"old": True}, source_turn_ids=[]))
+        await session.commit()
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mk_mode_config(roles={"moderator": None, "a": None}), policy=RoundRobinFloorPolicy(),
+                           synthesis=SynthesisResult(content_json={"new": True}, source_turn_ids=[]))
+    assert (await runner.run_once()).stopped
+    async with live_sessionmaker() as session:
+        rows = (await session.execute(select(Artifact).where(Artifact.session_id == session_id))).scalars().all()
+    assert [(r.type, r.content_json) for r in rows] == [("synthesis", {"new": True})]

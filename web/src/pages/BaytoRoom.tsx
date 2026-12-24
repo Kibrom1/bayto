@@ -17,6 +17,7 @@ import {
   startNewSession,
   continueSession,
   resumeSession,
+  extendSession,
   stopSession,
   type ArtifactOut,
   type SessionDetailOut,
@@ -46,7 +47,7 @@ const STOP_REASONS: Record<string, string> = {
   converged: 'the agents converged on an answer',
   user_stop: 'it was stopped from the room',
   user_stop_no_runner: 'it was stopped from the room while nothing was running',
-  budget_exceeded: 'it reached its budget',
+  budget_exceeded: 'another turn would not fit in its budget',
   build_complete: 'the tests passed and the reviewer approved the change',
 }
 const reasonKey = (r: string) => r.trim().toLowerCase().replace(/[\s-]+/g, '_')
@@ -89,6 +90,26 @@ export function splitVerdict(body: string): { text: string; verdict: string | nu
 }
 
 const FINISHED = ['finished', 'completed', 'stopped', 'failed', 'cancelled', 'ended', 'orphaned']
+
+// The new total, not an amount on top: it is the same number the header shows as the cap.
+function MoreBudget({ spent, cap, onContinue }: { spent: number; cap: number | null; onContinue: (dollars: number) => Promise<void> }) {
+  const [value, setValue] = useState(() => String(Math.max(Math.ceil(spent * 2), Math.ceil(cap ?? 0) + 1)))
+  const [busy, setBusy] = useState(false)
+  const dollars = Number(value)
+  return (
+    <form className="notice-actions more-budget" onSubmit={async (e) => {
+      e.preventDefault()
+      if (busy || !(dollars > spent)) return
+      setBusy(true)
+      await onContinue(dollars)
+      setBusy(false)
+    }}>
+      <label htmlFor="more-budget">New total budget ($)</label>
+      <input id="more-budget" type="number" className="input" min="0" step="0.01" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+      <button type="submit" className="btn primary" disabled={busy || !(dollars > spent)}>Continue this session</button>
+    </form>
+  )
+}
 
 export function BaytoRoom() {
   const { sessionId } = useParams<{ sessionId: string }>()
@@ -188,7 +209,8 @@ export function BaytoRoom() {
   const resultShown = useRef(false)
   const hasResult = artifacts.some((a) => a.type === 'synthesis' || a.type === 'change_set')
   useEffect(() => {
-    if (!sessionStatus || !FINISHED.includes(sessionStatus) || !hasResult || resultShown.current) return
+    if (!sessionStatus || !FINISHED.includes(sessionStatus)) { resultShown.current = false; return } // it may end again
+    if (!hasResult || resultShown.current) return
     resultShown.current = true
     scrollRef.current?.scrollTo({ top: 0 })
     setAtBottom(false)
@@ -302,6 +324,13 @@ export function BaytoRoom() {
   const canType = canSend || paused
   const sendBlocked = finished ? 'ended' : paused ? 'paused' : canSend ? null : 'starting'
   const costCap: number | null = session.budget?.dollars ?? session.budget?.max_cost ?? null
+  // Out of budget, not out of ideas: the same session can carry on from its last turn.
+  const moreBudget = !session.archived_at && (
+    <MoreBudget spent={session.usage.cost} cap={costCap}
+      onContinue={(dollars) => run(() => extendSession(sessionId!, dollars).then(() => setAtBottom(true)), 'Continuing with the new budget')} />
+  )
+  // While a continued session runs, what it wrote at its first ending is out of date.
+  const results = finished || status === 'stopping' ? artifacts : []
   const liveEntries = Object.entries(live)
   // Only a live room has "new" turns; on an ended one the transcript below the fold was already there.
   const newTurns = finished ? 0 : Math.max(0, messages.length - seen)
@@ -344,7 +373,7 @@ export function BaytoRoom() {
                     Full transcript (.md)
                   </button>
                 )}
-                {artifacts.some((a) => a.type === 'synthesis') && (
+                {results.some((a) => a.type === 'synthesis') && (
                   <button type="button" role="menuitem" className="menu-item" onClick={() => { setExportOpen(false); void copyMarkdown() }}>
                     Copy synthesis as Markdown
                   </button>
@@ -411,7 +440,7 @@ export function BaytoRoom() {
           <p className="notice-line"><strong>This session failed.</strong> {friendlyFailure(session.failure_reason)}
             {!session.failure_reason && ' Check the orchestrator log on the Services page for the "failed to start" line.'}
             {' '}<Link to="/services">Open Services &amp; logs</Link></p>
-          {modeName !== 'build' && (
+          {session.stop_reason === 'budget_exceeded' ? moreBudget : modeName !== 'build' && (
             <p className="notice-actions"><button type="button" className="btn primary" onClick={continueWithSameTeam}>Retry with same team</button></p>
           )}
           {session.failure_reason && (
@@ -424,7 +453,12 @@ export function BaytoRoom() {
       )}
       {!session.archived_at && session.status !== 'failed' && FINISHED.includes(session.status) && (() => {
         const ended = endedBanner(session.stop_reason)
-        return ended && <div className={`notice${ended.tone ? ` ${ended.tone}` : ''}`} role="status">{ended.text}</div>
+        return ended && (
+          <div className={`notice${ended.tone ? ` ${ended.tone}` : ''}`} role="status">
+            {ended.text}
+            {session.stop_reason === 'budget_exceeded' && moreBudget}
+          </div>
+        )
       })()}
       {status === 'orphaned' && (
         <div className="notice warn" role="status">
@@ -457,8 +491,8 @@ export function BaytoRoom() {
         <div className="transcript">
           <div className="transcript-scroll" ref={scrollRef} onScroll={onScroll} tabIndex={0} role="region" aria-label="Conversation">
             <h2 className="sr-only">Transcript</h2>
-            <ChangeSet artifacts={artifacts} sessionId={sessionId} />
-            <Synthesis title={taskTitle ?? 'Discussion'} artifacts={artifacts} />
+            <ChangeSet artifacts={results} sessionId={sessionId} />
+            <Synthesis title={taskTitle ?? 'Discussion'} artifacts={results} />
             {status === 'stopping' && artifacts.length === 0 && <p className="empty">Writing the final synthesis…</p>}
             <div className="transcript-inner" role="log" aria-live="polite" aria-label="Transcript">
               {messages.length === 0 && liveEntries.length === 0 && (

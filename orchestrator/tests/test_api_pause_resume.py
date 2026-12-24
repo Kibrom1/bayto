@@ -17,11 +17,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from fakes import FakeSandboxProvider
 from orchestrator.api.deps import get_hand_raise_scorer_factory, get_sandbox_provider, get_summarizer, get_synthesizer
 from orchestrator.app import app
-from orchestrator.models import Agent, Mode, Session, SessionAgent, Task
+from orchestrator.models import Agent, Artifact, Mode, Session, SessionAgent, Task, Turn, UsageLedger
 from orchestrator.moderator import FakeSummarizer, FakeSynthesizer, SummaryResult, SynthesisResult
 
 FIXTURES = Path(__file__).parent / "fixtures" / "modes"
@@ -195,3 +196,74 @@ async def test_pause_then_resume_round_trip(client, live_sessionmaker):
     assert resume_resp.status_code == 202
     status_after = await _db_status(live_sessionmaker, session_id)
     assert status_after in ("starting", "active")
+
+
+# ---------------------------------------------------------------- extend: more budget, same session
+
+async def _out_of_budget(sessionmaker, *, costs=(0.2, 0.2), artifact=None, **fields) -> uuid.UUID:
+    """A finished session that stopped at a $0.50 cap after these turns."""
+    session_id = await _make_session(sessionmaker, status="finished")
+    async with sessionmaker() as db:
+        row = await db.get(Session, session_id)
+        row.budget, row.stop_reason = {"max_cost": 0.5, "max_tokens": 1000}, "budget_exceeded"
+        for key, value in fields.items():
+            setattr(row, key, value)
+        agent_id = await db.scalar(select(SessionAgent.agent_id).where(SessionAgent.session_id == session_id))
+        for seq, cost in enumerate(costs, 1):
+            turn = Turn(session_id=session_id, seq=seq, speaker_id=agent_id, round=seq, content="x", cost=cost)
+            db.add(turn)
+            await db.flush()
+            db.add(UsageLedger(session_id=session_id, turn_id=turn.id, tokens_in=0, tokens_out=0, cost=cost))
+        if artifact:
+            db.add(Artifact(session_id=session_id, type="change_set", content_json=artifact, source_turn_ids=[]))
+        await db.commit()
+    return session_id
+
+
+async def test_extend_continues_the_same_session_with_a_higher_cap(client, live_sessionmaker, monkeypatch):
+    async def still_starting(*_args, **_kw):  # the real one fails here (no such mode file), and a failed start may be retried
+        pass
+    monkeypatch.setattr("orchestrator.api.sessions.launch_runner", still_starting)
+    session_id = await _out_of_budget(live_sessionmaker)
+    resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 2})
+    assert resp.status_code == 202 and resp.json()["session"] == {"id": str(session_id), "status": "starting"}
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, session_id)
+        assert row.budget == {"max_cost": 2, "max_tokens": 1000} and row.ended_at is None
+    # A second click does not start a second runner, and a running session has no ending to report.
+    assert (await client.post(f"/sessions/{session_id}/extend", json={"dollars": 2})).status_code == 409
+
+
+@pytest.mark.parametrize("status,shown", [("finished", "budget_exceeded"), ("active", None), ("needs_human", None)])
+async def test_a_continued_session_reports_no_ending_while_it_runs(client, live_sessionmaker, status, shown):
+    session_id = await _out_of_budget(live_sessionmaker, status=status)
+    assert (await client.get(f"/sessions/{session_id}")).json()["session"]["stop_reason"] == shown
+
+
+async def test_extend_refuses_a_cap_that_would_only_buy_a_second_write_up(client, live_sessionmaker):
+    session_id = await _out_of_budget(live_sessionmaker)  # $0.40 spent, $0.20 a turn
+    resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 0.7})
+    assert resp.status_code == 422
+    error = resp.json()["detail"]["error"]
+    assert error["code"] == "budget_too_low" and "at least $0.80" in error["detail"]
+    assert await _db_status(live_sessionmaker, session_id) == "finished"
+
+
+async def test_extend_only_for_a_session_that_ran_out_of_budget(client, live_sessionmaker):
+    from datetime import datetime, timezone
+    cases = [{"stop_reason": "staleness"}, {"status": "active"}, {"status": "needs_human"},
+             {"archived_at": datetime.now(timezone.utc)}]
+    for fields in cases:
+        session_id = await _out_of_budget(live_sessionmaker, **fields)
+        resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 5})
+        assert resp.status_code == 409, fields
+    assert (await client.post(f"/sessions/{uuid.uuid4()}/extend", json={"dollars": 5})).status_code == 404
+    # One that could not start again may be retried.
+    session_id = await _out_of_budget(live_sessionmaker, status="failed")
+    assert (await client.post(f"/sessions/{session_id}/extend", json={"dollars": 5})).status_code == 202
+
+
+async def test_extend_refuses_when_its_pull_request_is_already_open(client, live_sessionmaker):
+    session_id = await _out_of_budget(live_sessionmaker, artifact={"pull_request": {"url": "https://example.test/pull/1"}})
+    resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 5})
+    assert resp.status_code == 409 and "https://example.test/pull/1" in resp.json()["detail"]["error"]["detail"]

@@ -150,7 +150,7 @@ describe('TaskBoard', () => {
 
     render(<MemoryRouter><TaskBoard /></MemoryRouter>)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('db down')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Db down')
   })
 
   it('opens the new task editor and creates a task via POST /tasks', async () => {
@@ -342,7 +342,7 @@ describe('TaskBoard wording and row actions', () => {
     await userEvent.clear(within(dialog).getByLabelText('Brief'))
     await userEvent.type(within(dialog).getByLabelText('Brief'), 'New brief')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('a session is running')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A session is running')
     status = 200
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit task' })).toBeNull())
