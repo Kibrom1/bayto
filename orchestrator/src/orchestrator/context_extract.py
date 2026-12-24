@@ -115,7 +115,8 @@ def decode_text(data: bytes, charset: str | None = None) -> str:
     return data.decode("cp1252", errors="replace")
 
 
-def pdf_text(data: bytes) -> str:
+def pdf_text(data: bytes, limit: int = MAX_STORED_CHARS) -> str:
+    """At most a page over `limit` characters; longer means that the rest was left out."""
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
 
@@ -123,7 +124,12 @@ def pdf_text(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise ContextError("that PDF is password-protected")
-        parts = [(page.extract_text() or "") for page in reader.pages[:MAX_PDF_PAGES]]
+        parts, length = [], 0
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            parts.append(page.extract_text() or "")
+            length += len(parts[-1])
+            if length > limit:
+                break
     except ContextError:
         raise
     except (PyPdfError, ValueError, KeyError, OSError, RecursionError) as exc:
@@ -132,6 +138,19 @@ def pdf_text(data: bytes) -> str:
     if not text.strip():
         raise ContextError("that PDF has no text to read (is it a scan?)")
     return text
+
+
+DOCUMENT_EXTENSIONS = frozenset({".pdf", *OFFICE_EXTENSIONS})
+
+
+def _document_text(ext: str, data: bytes, limit: int) -> str:
+    """A PDF or Office file as text, read only a little further than `limit` characters."""
+    if ext not in OFFICE_EXTENSIONS or data[:5] == b"%PDF-":
+        return pdf_text(data, limit)
+    try:
+        return office_text(ext, data, limit)
+    except OfficeError as exc:
+        raise ContextError(str(exc)) from exc
 
 
 # ---------------------------------------------------------------- uploaded files
@@ -146,13 +165,8 @@ def extract_file(name: str, data: bytes) -> tuple[str, str, bool]:
     if len(data) > MAX_FILE_BYTES:
         raise ContextError(f"that file is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     ext = Path(base).suffix.lower()
-    if ext == ".pdf" or data[:5] == b"%PDF-":
-        text = pdf_text(data)
-    elif ext in OFFICE_EXTENSIONS:
-        try:
-            text = office_text(ext, data, MAX_STORED_CHARS)
-        except OfficeError as exc:
-            raise ContextError(str(exc)) from exc
+    if ext in DOCUMENT_EXTENSIONS or data[:5] == b"%PDF-":
+        text = _document_text(ext, data, MAX_STORED_CHARS)
     elif ext in TEXT_EXTENSIONS or ext == "":
         text = _decode(data)
     elif ext in (".doc", ".xls", ".ppt"):
@@ -196,7 +210,8 @@ def extract_folder(raw_path: str) -> tuple[str, str, bool]:
             if scanned > FOLDER_MAX_SCANNED:
                 break
             full = Path(dirpath, fname)
-            if fname.startswith(".") or looks_secret(fname) or full.suffix.lower() not in TEXT_EXTENSIONS:
+            if fname.startswith(".") or fname.startswith("~$") or looks_secret(fname) \
+                    or full.suffix.lower() not in TEXT_EXTENSIONS | DOCUMENT_EXTENSIONS:  # ~$ is Office's lock file
                 continue
             try:
                 real = full.resolve(strict=True)
@@ -208,22 +223,30 @@ def extract_folder(raw_path: str) -> tuple[str, str, bool]:
         if scanned > FOLDER_MAX_SCANNED:
             break
     if not files:
-        raise ContextError("that folder has no text, Markdown or code files to read")
+        raise ContextError("that folder has no text, code, PDF or Office files to read")
 
     tree = [f"{root.name}/"] + [f"  {f.relative_to(root)}" for f in files[:200]]
     blocks = ["Files:\n" + "\n".join(tree)]
     used = 0
     omitted = max(0, len(files) - FOLDER_MAX_FILES)
     withheld: list[str] = []
+    unreadable: list[str] = []
     for f in files[:FOLDER_MAX_FILES]:
+        ext = f.suffix.lower()
         try:
             with open(f, "rb") as fh:
-                data = fh.read(FOLDER_MAX_FILE_CHARS * 4)
+                data = fh.read(MAX_FILE_BYTES + 1 if ext in DOCUMENT_EXTENSIONS else FOLDER_MAX_FILE_CHARS * 4)
+            if ext in DOCUMENT_EXTENSIONS:
+                body = _document_text(ext, data, FOLDER_MAX_FILE_CHARS) if len(data) <= MAX_FILE_BYTES else ""
+                if not body.strip():
+                    raise ContextError("no text, or too large")
+            else:
+                body = _decode(data)
         except OSError:
             continue
-        if b"\x00" in data[:4096]:
+        except ContextError:
+            unreadable.append(str(f.relative_to(root)))
             continue
-        body = decode_text(data)
         if has_secret(body):
             withheld.append(str(f.relative_to(root)))
             continue
@@ -238,6 +261,8 @@ def extract_folder(raw_path: str) -> tuple[str, str, bool]:
     text = "\n\n".join(blocks)
     if withheld:
         text += "\n\n[Left out because they look like they contain credentials: " + ", ".join(withheld) + "]"
+    if unreadable:
+        text += "\n\n[Could not be read: " + ", ".join(unreadable) + "]"
     if omitted:
         text += f"\n\n[{omitted} more file(s) not included]"
     text, truncated = _cap(text)

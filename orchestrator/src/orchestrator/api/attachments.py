@@ -1,6 +1,6 @@
 """Context attached to a task (docs: Context attachments).
 
-A person can attach a file (text, Markdown, code, PDF), a folder on this machine, or a link. The orchestrator
+A person can attach a file (text, Markdown, code, PDF, Office), a folder on this machine, or a link. The orchestrator
 reads it once, stores a text snapshot, and `moderator/runner.py` shows a capped amount of that text to every
 seat on every turn as reference material. See context_extract.py for what is guarded and why.
 
