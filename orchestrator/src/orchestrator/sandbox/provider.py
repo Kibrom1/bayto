@@ -152,6 +152,8 @@ class SandboxProvider(abc.ABC):
     # Headless streamed turns (M1.13 verdict). Off by default: a provider that supports them sets
     # `supports_streaming` and implements run_turn(); the moderator falls back to wake_role() otherwise.
     supports_streaming: bool = False
+    # run_turn() also takes `reference`: text the seat gets before the prompt and that stays the same from turn to turn.
+    supports_reference: bool = False
 
     def run_turn(self, sandbox: SandboxInfo, role: str, prompt: str, *, env: Mapping[str, str] | None = None,
                  model: str | None = None) -> AsyncIterator[TurnEvent]:

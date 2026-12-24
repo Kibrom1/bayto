@@ -1561,6 +1561,36 @@ async def test_a_role_restricted_attachment_reaches_only_that_seat_in_discussion
     assert "REFERENCE MATERIAL" not in await runner._task_text()
 
 
+async def test_whole_attachments_are_handed_over_apart_and_excerpts_stay_in_the_prompt(tmp_path, live_sessionmaker):
+    from orchestrator.models import Session as SessionRow, TaskAttachment
+    session_id = await _make_session(live_sessionmaker)
+    await _set_task(live_sessionmaker, session_id, title="The lease", brief=None, output_type="memo", success_criteria=None)
+    await _seat(live_sessionmaker, session_id, "lawyer", 1)
+    await _seat(live_sessionmaker, session_id, "developer", 2)
+    async with live_sessionmaker() as db:
+        task_id = (await db.get(SessionRow, session_id)).task_id
+        db.add(TaskAttachment(task_id=task_id, kind="file", name="contract.md", content="PENALTY-CLAUSE-17", truncated=False, roles=["lawyer"]))
+        await db.commit()
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mk_mode_config(), policy=RoundRobinFloorPolicy())
+    view = await runner._build_view()
+    runner._grant_seat = "lawyer"
+    prompt = await runner._build_context(view, split=True)
+    assert "PENALTY-CLAUSE-17" in runner._reference and "PENALTY-CLAUSE-17" not in prompt and "is above" in prompt
+    assert runner._attachment_report[0]["mode"] == "whole"
+    first = runner._reference
+    await runner._build_context(view, split=True)
+    assert runner._reference == first  # the same text every turn, or nothing is reused
+    runner._grant_seat = "developer"  # nothing of the lawyer's is left over for the next seat
+    assert "is above" not in await runner._build_context(view, split=True) and runner._reference == ""
+    async with live_sessionmaker() as db:
+        db.add(TaskAttachment(task_id=task_id, kind="file", name="long.md", truncated=False,
+                              content="\n\n".join(f"Lease paragraph {i}. " + "word " * 150 for i in range(80))))
+        await db.commit()
+    prompt = await runner._build_context(view, split=True)
+    assert runner._attachment_report[0]["mode"] == "excerpt" and "Lease paragraph" in prompt and runner._reference == ""
+
+
 async def test_the_final_write_up_sees_only_open_attachments_even_after_a_restricted_seat_spoke(tmp_path, live_sessionmaker):
     """_finish must not build the write-up as the last speaker: that seat's restricted files would leak into the
     artifact every seat and the reader get. The hint handed to the synthesizer carries open attachments only."""
