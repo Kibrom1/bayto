@@ -120,6 +120,26 @@ async def test_list_tasks_prefers_a_started_session_over_a_never_started_one(liv
     assert body["last_session_id"] == str(started.id)
 
 
+async def test_list_tasks_shows_a_session_waiting_for_documents_before_an_older_finished_one(live_sessionmaker):
+    """It waits for the person, so the board must lead to it although it has no start time yet."""
+    task = await _make_task(live_sessionmaker)
+    mode = await _make_mode(live_sessionmaker, "m1b")
+    async with live_sessionmaker() as db:
+        started = Session(task_id=task.id, mode_id=mode.id, status="finished",
+                           started_at=datetime.now(timezone.utc))
+        waiting = Session(task_id=task.id, mode_id=mode.id, status="needs_human", started_at=None)
+        db.add_all([waiting, started])  # inserted in this order on purpose
+        await db.commit()
+        await db.refresh(waiting)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/tasks")
+
+    [body] = [t for t in resp.json() if t["id"] == str(task.id)]
+    assert body["status"] == "needs_human"
+    assert body["last_session_id"] == str(waiting.id)
+
+
 async def test_list_tasks_treats_an_unstarted_session_as_last_only_when_its_the_only_one(live_sessionmaker):
     task = await _make_task(live_sessionmaker)
     mode = await _make_mode(live_sessionmaker, "m2")

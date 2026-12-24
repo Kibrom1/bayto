@@ -127,9 +127,11 @@ export async function createSession(req: SessionCreateRequest): Promise<SessionC
   return res.json()
 }
 
-export async function startSession(sessionId: string): Promise<{ session: { id: string; status: string } }> {
+/** `paused` opens the room without letting anybody speak yet, so that documents can be added first. */
+export async function startSession(sessionId: string, paused = false): Promise<{ session: { id: string; status: string } }> {
   const res = await fetch(`/sessions/${sessionId}/start`, {
     method: 'POST',
+    ...(paused ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paused }) } : {}),
   })
   if (!res.ok) {
     throw new ApiError(res.status, await parseError(res))
@@ -139,9 +141,9 @@ export async function startSession(sessionId: string): Promise<{ session: { id: 
 
 /** Starts a session that was just created. If it cannot start (an expired login, say), it is removed again, so that
  * trying once more does not leave an unused session behind each time. */
-export async function startNewSession(sessionId: string): Promise<void> {
+export async function startNewSession(sessionId: string, paused = false): Promise<void> {
   try {
-    await startSession(sessionId)
+    await startSession(sessionId, paused)
   } catch (err) {
     await deleteSession(sessionId).catch(() => {})
     throw err

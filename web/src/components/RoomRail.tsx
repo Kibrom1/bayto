@@ -28,15 +28,17 @@ export interface RoomRailProps {
   summary?: string | null
   /** Context can be added and seats changed. */
   canEdit: boolean
+  /** Nobody has spoken yet and documents are expected: open on Context. */
+  waiting?: boolean
   /** Toast through the room's flash helper. */
   flash: (text: string, isError?: boolean) => void
   /** Reload the session after a seat changes. */
   onChanged?: () => void
 }
 
-export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, display, hue, live, catalog, summary, canEdit, flash, onChanged }: RoomRailProps) {
+export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, display, hue, live, catalog, summary, canEdit, waiting = false, flash, onChanged }: RoomRailProps) {
   const roster = detail.turn_counts ?? []
-  const [tab, setTab] = useState<Tab>('team')
+  const [tab, setTab] = useState<Tab | null>(null)
   const [ctxCount, setCtxCount] = useState(0)
   const [muted, setMuted] = useState<Record<string, boolean>>({})
   const [gone, setGone] = useState<Set<string>>(new Set())
@@ -92,7 +94,8 @@ export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, dis
     ...(canEdit ? [{ id: 'context' as Tab, label: 'Context', badge: ctxCount }] : []),
     { id: 'usage', label: 'Usage' },
   ]
-  const active = tabs.some((t) => t.id === tab) ? tab : 'team'
+  const wanted: Tab = tab ?? (waiting ? 'context' : 'team')
+  const active = tabs.some((t) => t.id === wanted) ? wanted : 'team'
 
   return (
     <aside id="room-rail" className={`rail room-rail${railOpen ? ' open' : ''}`} aria-label="Moderator panel" data-tab={active} tabIndex={0}>

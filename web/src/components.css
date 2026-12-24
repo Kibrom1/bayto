@@ -167,6 +167,8 @@
 .field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: var(--space-4); }
 .field > label, .field > .label { font-size: 0.9rem; font-weight: 600; color: var(--ink); }
 .hint { font-size: 0.82rem; color: var(--ink-3); }
+.docs-first { display: block; margin: 0.75rem 0; }
+.docs-first .hint { display: block; margin-top: 0.15rem; }
 .field input:not([type='checkbox']):not([type='radio']), .field textarea, .field select, .input {
   font: inherit; color: var(--ink); background: var(--bg);
   border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); border-radius: var(--radius-sm); padding: 0.5rem 0.7rem; min-width: 0; min-height: 2.5rem; box-sizing: border-box;

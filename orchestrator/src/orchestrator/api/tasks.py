@@ -13,7 +13,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .. import audit
@@ -413,11 +413,13 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
     async with sessionmaker() as db:
         tasks = (await db.execute(select(Task).order_by(Task.created_at.desc(), Task.id))).scalars().all()
         # "Last" means last activity, not last row inserted: a running session first (one that is still starting has
-        # no started_at yet), then the latest started_at, so a session that was never started only shows when it is
+        # no started_at yet), then one opened paused
+        # that waits for the person's documents, then the latest started_at, so a session that was never started only shows when it is
         # the only one. One query for all tasks: the board asks again every few seconds.
         last = {s.task_id: s for s in (await db.execute(
             select(Session).where(Session.archived_at.is_(None)).distinct(Session.task_id)
             .order_by(Session.task_id, Session.status.in_(_BUSY_STATUSES).desc(),
+                      and_(Session.status == "needs_human", Session.started_at.is_(None)).desc(),
                       Session.started_at.desc().nullslast(), Session.id)
         )).scalars()}
         syntheses = {sid: aid for aid, sid in (await db.execute(

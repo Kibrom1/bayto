@@ -91,6 +91,7 @@ export function SessionSetup() {
   const [dollars, setDollars] = useState('5')
   const [tokens, setTokens] = useState('200000')
   const [touched, setTouched] = useState(false)
+  const [docsFirst, setDocsFirst] = useState(false) // open the room paused, so documents can go in before anyone speaks
   const [submitting, setSubmitting] = useState(false)
   const [agentFilter, setAgentFilter] = useState('')
 
@@ -280,7 +281,7 @@ export function SessionSetup() {
         await setLocalFallback(taskId, fbOn, fbModel || null)
       }
       const { session } = await createSession(req)
-      await startNewSession(session.id)
+      await startNewSession(session.id, docsFirst)
       navigate(`/room/${session.id}`)
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : String(err))
@@ -516,6 +517,11 @@ export function SessionSetup() {
           )}
           {submitError && <div className="alert bad" role="alert">{submitError}</div>}
 
+          <label className="docs-first">
+            <input type="checkbox" checked={docsFirst} onChange={(e) => setDocsFirst(e.target.checked)} />{' '}
+            Wait for my documents
+            <span className="hint">Opens the room paused. Nobody speaks until you have added them and press Start.</span>
+          </label>
           <button type="button" className="btn primary lg block start-main" disabled={submitting || !!seatsReason} aria-describedby={seatsReason ? 'start-reason' : undefined} onClick={submit}>
             {submitting ? 'Starting…' : 'Start session'}
           </button>

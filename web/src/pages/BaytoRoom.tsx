@@ -339,6 +339,7 @@ function Room({ sessionId }: { sessionId?: string }) {
 
   const status = session.status
   const paused = PAUSED.includes(status)
+  const waiting = paused && !session.started_at // opened paused: nobody has spoken yet
   const finished = FINISHED.includes(status)
   // Only a running session has a runtime that can take a message (the server answers 409 otherwise).
   const canSend = status === 'active' || status === 'running'
@@ -379,7 +380,7 @@ function Room({ sessionId }: { sessionId?: string }) {
         </div>
         <div className="room-actions">
           {paused ? (
-            <button type="button" className="btn primary" onClick={() => run(() => resumeSession(sessionId!), 'Session resumed')}>Resume</button>
+            <button type="button" className="btn primary" onClick={() => run(() => resumeSession(sessionId!), waiting ? 'Session starting' : 'Session resumed')}>{waiting ? 'Start' : 'Resume'}</button>
           ) : status === 'created' ? (
             <button type="button" className="btn primary" onClick={() => run(() => startSession(sessionId!), 'Session starting')}>Start</button>
           ) : !finished && (
@@ -502,7 +503,9 @@ function Room({ sessionId }: { sessionId?: string }) {
         </div>
       )}
       {paused && (
-        <div className="notice warn" role="status">Paused. If an agent asked you something, answer below, then press Resume.</div>
+        waiting
+          ? <div className="notice" role="status">Nobody has spoken yet. Add your documents under Context, then press Start.</div>
+          : <div className="notice warn" role="status">Paused. If an agent asked you something, answer below, then press Resume.</div>
       )}
       {notFound && (
         <div className="notice warn" role="status">This session was deleted. What you see is the last copy this page loaded. <Link to="/">Back to tasks</Link></div>
@@ -528,7 +531,7 @@ function Room({ sessionId }: { sessionId?: string }) {
             {status === 'stopping' && artifacts.length === 0 && <p className="empty">Writing the final synthesis…</p>}
             <div className="transcript-inner" role="log" aria-live="polite" aria-label="Transcript">
               {messages.length === 0 && liveEntries.length === 0 && (
-                <p className="empty">{finished ? 'No turns were recorded.' : 'Waiting for the first seat to speak…'}</p>
+                <p className="empty">{finished ? 'No turns were recorded.' : waiting ? 'The team is waiting for you to press Start.' : 'Waiting for the first seat to speak…'}</p>
               )}
               {messages.map((m, i) => {
                 const known = roster.some((tc) => tc.participant === m.from)
@@ -589,7 +592,7 @@ function Room({ sessionId }: { sessionId?: string }) {
                 aria-label="Interject"
                 rows={1}
                 disabled={!canType}
-                placeholder={sendBlocked === 'paused' ? 'Answer or steer, then press Resume' : sendBlocked === 'starting' ? 'Waiting for the session to start…' : 'Add your view or steer the discussion…'}
+                placeholder={waiting ? 'Add a note for the team, then press Start' : sendBlocked === 'paused' ? 'Answer or steer, then press Resume' : sendBlocked === 'starting' ? 'Waiting for the session to start…' : 'Add your view or steer the discussion…'}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -599,7 +602,7 @@ function Room({ sessionId }: { sessionId?: string }) {
               <button type="submit" className="btn primary" disabled={!draft.trim() || sending || !canType}>Send</button>
             </div>
             {sendBlocked === 'paused' ? (
-              <p className="composer-hint">Paused. Your message is saved and the agents see it when you press Resume.</p>
+              <p className="composer-hint">Paused. Your message is saved and the agents see it when you press {waiting ? 'Start' : 'Resume'}.</p>
             ) : sendBlocked === 'starting' ? (
               <p className="composer-hint">You can write once the session has started.</p>
             ) : (
@@ -620,6 +623,7 @@ function Room({ sessionId }: { sessionId?: string }) {
           catalog={catalog}
           summary={rollingSummary ? splitVerdict(rollingSummary).text : null}
           canEdit={canSend || paused}
+          waiting={waiting}
           flash={flash}
           onChanged={loadSession}
         />
