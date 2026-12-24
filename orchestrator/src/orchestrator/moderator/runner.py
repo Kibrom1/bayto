@@ -254,6 +254,7 @@ class ModeratorRunner:
         self._last_hand_raise_seq = 0
         self._last_interject_seq = 0
         self._grant_seat: str | None = None  # whose turn it is; picks which parts of long attachments to show
+        self._reference = ""  # attachments the last prompt left out, for the provider to put in front of it
         self._attachment_report: list[dict] = []  # what the last prompt showed of each attachment (names and passage numbers)
         self._turn_limit: LimitHit | None = None  # set by _stream_turn when the CLI reported Claude is out of usage
         self._grant_notes = ""  # human notes this grant's prompt carries; set once per grant (see _human_notes_for)
@@ -1156,11 +1157,13 @@ class ModeratorRunner:
         mirror -> `_await_response` -> `_record_turn` path records it. Returns True when the
         answer was sent."""
         sid = str(self._session_id)
-        prompt = await self._build_context(view)
+        prompt = await self._build_context(view, split=getattr(self._sandbox_provider, "supports_reference", False))
         result: TurnResult | None = None
         tools: list[dict[str, str]] = []  # kept with the turn, so the final write-up knows who looked at the files
         # The override is passed only for a gateway seat, so every other seat calls run_turn exactly as before.
         override = {"env": env, "model": model} if env or model else {}
+        if self._reference:
+            override["reference"] = self._reference
         limit = self._config.turn_timeout_seconds or turn_time_limit()
         try:
             async with asyncio.timeout(limit) as deadline:
@@ -1190,8 +1193,10 @@ class ModeratorRunner:
                   **({"provider": provider} if provider else {}), **self._attachment_meta()})
         return True
 
-    async def _task_text(self) -> str:
-        """The task the group is working on. Seats are fresh `claude -p` runs with no other way to learn
+    async def _task_text(self, *, split: bool = False) -> str:
+        """`split`: attachments that are the same on every turn go to `self._reference` instead of into the text.
+
+        The task the group is working on. Seats are fresh `claude -p` runs with no other way to learn
         it: before this was included they were woken with only the rolling summary, answered "nothing in
         my inbox", and every turn was judged to add no new argument (the first live run ended on
         `staleness` after three empty turns)."""
@@ -1235,7 +1240,7 @@ class ModeratorRunner:
             attachments = (await session.execute(
                 select(TaskAttachment).where(TaskAttachment.task_id == task.id)
                 .order_by(TaskAttachment.created_at))).scalars().all()
-        shown, self._attachment_report = "", []
+        shown, self._attachment_report, self._reference = "", [], ""
         if attachments:
             query = await self._attachment_query(task, row.rolling_summary)
             semantic = None
@@ -1247,7 +1252,11 @@ class ModeratorRunner:
                     semantic = await semantic_scores(self._sessionmaker, readable, query)
             shown, self._attachment_report = attachment_report(
                 attachments, query=query, seat=self._grant_seat, semantic=semantic)
-            if shown:  # empty when every attachment is hidden from this seat
+            # Excerpts are chosen anew for every turn, so there is nothing to reuse: they stay in the prompt.
+            if shown and split and not any(r["mode"] == "excerpt" for r in self._attachment_report):
+                self._reference = shown
+                lines.append("The reference material attached to this task is above.")
+            elif shown:  # empty when every attachment is hidden from this seat
                 lines.append(shown)
         return "\n".join(lines)
 
@@ -1327,8 +1336,8 @@ class ModeratorRunner:
         return ([Source(w, f, k, b) for f, k, b, w in msgs if b and b.strip()]
                 + [Source(w, "synthesis", "synthesis", synthesis_text(c)) for c, w in syntheses])
 
-    async def _build_context(self, view: ConversationView) -> str:
-        task_text = await self._task_text()
+    async def _build_context(self, view: ConversationView, *, split: bool = False) -> str:
+        task_text = await self._task_text(split=split)
         async with self._sessionmaker() as session:
             row = await session.get(SessionRow, self._session_id)
             summary = row.rolling_summary

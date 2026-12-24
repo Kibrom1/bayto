@@ -27,6 +27,7 @@ as verified only at the DB/argv-shape level (see tests/test_local_sandbox.py).
 from __future__ import annotations
 
 import collections
+import contextlib
 
 import asyncio
 import hashlib
@@ -122,6 +123,22 @@ _AWK_MODEL = r'''"$(awk -v r="$role" '$1==r {print $4}' "$WORKSPACE_DIR/team.tsv
 TURN_SCRIPT_OVERRIDE = TURN_SCRIPT.replace('role="$1"\n', 'role="$1"\n' + _OVERRIDE_HEADER, 1).replace(
     "model=" + _AWK_MODEL, 'model="${2:-$(awk -v r="$role" \'$1==r {print $4}\' "$WORKSPACE_DIR/team.tsv")}"', 1)
 assert TURN_SCRIPT_OVERRIDE.count("read -r count") == 1 and "${2:-$(awk" in TURN_SCRIPT_OVERRIDE
+# The same turn with its message as JSON, so that the reference material can be a block of its own (see _message_line).
+TURN_SCRIPT_BLOCKS = TURN_SCRIPT.replace("--output-format stream-json", "--input-format stream-json --output-format stream-json", 1)
+assert "--input-format" in TURN_SCRIPT_BLOCKS
+
+
+def _message_line(reference: str, prompt: str) -> str:
+    """One stream-json user message: the reference material, marked for caching, then the prompt. Every turn is a new
+    `claude` process, and with one text block nothing in it was ever reused: a 25,000-token document cost $0.11 on every
+    turn, and costs half a cent from the seat's second turn on. It stays in the message, not in the system prompt:
+    files and web pages must not speak with the system prompt's authority. The lifetime is the one Claude Code uses for
+    its own marks; a different one is refused."""
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "text", "text": reference, "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+        {"type": "text", "text": prompt}]}}) + "\n"
+
+
 # One tiny headless call as the first seat's model, from the workspace, exactly as a turn would run it: a login that
 # expired inside the sandbox shows up here in seconds, not after every seat's acknowledgement wait.
 LOGIN_PROBE = r'''export WORKSPACE_DIR="$HOME/work" PATH="$HOME/work/bin:$HOME/.local/bin:$PATH"
@@ -395,6 +412,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
         self._held: dict[str, HeldExec] = {}
         # Streamed turns are opt-in until they have been checked on a live team (m5-turn-live.sh).
         self.supports_streaming = os.environ.get("BAYTO_STREAMING_TURNS") == "1"
+        self.supports_reference = True
 
     def _drop_client(self, name: str) -> None:
         """Forget and terminate the host-side `sbx exec` client. This does NOT stop the team."""
@@ -593,9 +611,31 @@ class LocalSbxSandboxProvider(SandboxProvider):
         await self.start_team(sandbox)
 
     async def run_turn(self, sandbox: SandboxInfo, role: str, prompt: str, *, env: Mapping[str, str] | None = None,
-                       model: str | None = None) -> AsyncIterator[TurnEvent]:
+                       model: str | None = None, reference: str = "") -> AsyncIterator[TurnEvent]:
+        whole = f"{reference}\n\n{prompt}" if reference else prompt
+        if reference and self.supports_reference and not (env or model):  # a gateway may not know the cache mark
+            refused = False
+            async with contextlib.aclosing(self._stream(sandbox, role, prompt, reference=reference)) as events:
+                async for event in events:
+                    if isinstance(event, TurnResult) and event.is_error and "cache_control" in event.text:
+                        refused = True
+                        break
+                    yield event
+            if not refused:
+                return
+            log.warning("claude refused the cache mark (%s); reference material goes in the prompt from now on", event.text[:200])
+            self.supports_reference = False
+        async with contextlib.aclosing(self._stream(sandbox, role, whole, env=env, model=model)) as events:
+            async for event in events:
+                yield event
+
+    async def _stream(self, sandbox: SandboxInfo, role: str, prompt: str, *, env: Mapping[str, str] | None = None,
+                      model: str | None = None, reference: str = "") -> AsyncIterator[TurnEvent]:
         stdin = prompt
-        if env or model:
+        if reference:
+            argv = ["exec", "-i", sandbox.name, "bash", "-lc", TURN_SCRIPT_BLOCKS, "_", role]
+            stdin = _message_line(reference, prompt)
+        elif env or model:
             # Per-seat override (gateway seat): values go in on stdin, never in argv; see TURN_SCRIPT_OVERRIDE.
             env = dict(env or {})
             check_override(env)

@@ -169,6 +169,41 @@ async def test_a_turn_without_an_override_is_unchanged(live_sessionmaker):
     assert argv[5] == TURN_SCRIPT and argv[-1] == "dev" and stdin == "the prompt"
 
 
+async def test_reference_material_is_a_block_of_its_own_marked_for_caching(live_sessionmaker):
+    import json
+    runner = _Runner([RESULT])
+    provider = LocalSbxSandboxProvider(live_sessionmaker, runner=runner)
+    [e async for e in provider.run_turn(_sandbox(), "dev", "the prompt", reference="the \"lease\"\nline 2")]
+    argv, stdin = runner.streamed[0]
+    assert "--input-format stream-json" in argv[5] and argv[-1] == "dev" and stdin.count("\n") == 1
+    message = json.loads(stdin)["message"]
+    assert message["role"] == "user"
+    assert [b["text"] for b in message["content"]] == ['the "lease"\nline 2', "the prompt"]
+    assert message["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"} and "cache_control" not in message["content"][1]
+    # A gateway may not know the mark: its seat gets one plain prompt.
+    [e async for e in provider.run_turn(_sandbox(), "dev", "the prompt", model="qwen3", reference="the lease")]
+    argv, stdin = runner.streamed[1]
+    assert argv[5] == TURN_SCRIPT_OVERRIDE and stdin == "0\nthe lease\n\nthe prompt"
+
+
+async def test_a_refused_cache_mark_runs_the_turn_again_as_plain_text(live_sessionmaker):
+    refused = RESULT.replace('"ok"', '"API Error: 400 messages.1.content.0.cache_control.ttl: no"').replace('"result",', '"result","is_error":true,', 1)
+
+    class Runner(_Runner):
+        def stream(self, argv, *, stdin):
+            self.streamed.append((argv, stdin))
+            yield refused if "--input-format" in argv[5] else RESULT
+
+    runner = Runner()
+    provider = LocalSbxSandboxProvider(live_sessionmaker, runner=runner)
+    for _ in range(2):
+        events = [e async for e in provider.run_turn(_sandbox(), "dev", "the prompt", reference="the lease")]
+        assert [e.text for e in events] == ["ok"] and not events[0].is_error
+    turns = [stdin for argv, stdin in runner.streamed if argv[5] in (TURN_SCRIPT,)]
+    assert turns == ["the lease\n\nthe prompt"] * 2
+    assert sum("--input-format" in argv[5] for argv, _ in runner.streamed) == 1  # not tried again
+
+
 async def test_a_failed_override_turn_does_not_leak_the_token(live_sessionmaker):
     boom = SandboxCommandError(["exec"], 1, f"claude: auth failed for {SECRET}")
     provider = LocalSbxSandboxProvider(live_sessionmaker, runner=_Runner(error=boom))
