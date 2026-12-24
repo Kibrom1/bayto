@@ -69,6 +69,21 @@ async def test_default_check_turns_a_cli_failure_into_a_clear_503(monkeypatch):
     assert "/login" in exc.detail["error"]["detail"] and "OAuth session expired" in exc.detail["error"]["detail"]
 
 
+async def test_a_used_up_limit_is_not_called_a_login_problem(monkeypatch):
+    from orchestrator.limits import detect_limit_in_text
+    monkeypatch.setenv("BAYTO_LLM_BACKEND", "cli")
+    said = "You've hit your 5-hour limit \u00b7 resets 1:40pm (America/New_York)"
+
+    async def used_up(*a, **k):
+        raise ClaudeCliError(f"claude -p exited 1: {said}", limit=detect_limit_in_text(said))
+    monkeypatch.setattr(claude_cli, "check_login", used_up)
+    with pytest.raises(Exception) as ei:
+        await deps.default_login_check()
+    error = ei.value.detail["error"]
+    assert ei.value.status_code == 503 and error["code"] == "usage_limit"
+    assert "resets 1:40pm" in error["detail"] and "/login" not in error["detail"] and "exited" not in error["detail"]
+
+
 async def _session(sessionmaker, status: str) -> uuid.UUID:
     async with sessionmaker() as db:
         task = Task(title="t", output_type="text")
