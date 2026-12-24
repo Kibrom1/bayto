@@ -6,7 +6,7 @@ scorer.py for the hand-raise-collection seam (HandRaiseScorer Protocol +
 AnthropicHandRaiseScorer + FakeHandRaiseScorer).
 """
 from .raise_hand import RaiseHandFloorPolicy, StopRulesConfig
-from .pipeline import PipelineFloorPolicy, evidence_ok, parse_verdict, recorded_exit
+from .pipeline import PipelineFloorPolicy, changed_nothing, evidence_ok, parse_verdict, recorded_exit
 from .round_robin import RoundRobinFloorPolicy, next_seat
 from .scorer import (
     AnthropicHandRaiseScorer,
@@ -19,7 +19,7 @@ from .types import AskHuman, ConversationView, Converged, Done, FloorDecision, F
 
 __all__ = [
     "ConversationView", "Grant", "Parallel", "Converged", "AskHuman", "Done",
-    "PipelineFloorPolicy", "parse_verdict", "evidence_ok", "recorded_exit", "FloorDecision", "FloorPolicy",
+    "PipelineFloorPolicy", "parse_verdict", "evidence_ok", "changed_nothing", "recorded_exit", "FloorDecision", "FloorPolicy",
     "RoundRobinFloorPolicy", "next_seat",
     "RaiseHandFloorPolicy", "StopRulesConfig",
     "HandRaiseScorer", "AnthropicHandRaiseScorer", "FakeHandRaiseScorer", "PersonaBrief", "ScorerError",

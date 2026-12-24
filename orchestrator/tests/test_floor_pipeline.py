@@ -139,6 +139,29 @@ def test_what_bayto_recorded_decides_whether_the_tests_passed(command, calls, ok
         assert evidence_ok(GOOD, recorded, command) is False  # whatever the report says
 
 
+@pytest.mark.parametrize("calls,idle", [
+    ([{"name": "Read"}, {"name": "Bash", "command": "git status --short", "exit_code": 0}], True),
+    ([{"name": "Bash", "command": "pytest -q", "exit_code": 1}], True),
+    ([{"name": "Bash", "command": "pytest -q", "exit_code": 0}], False),       # it passes now: worth another look
+    ([{"name": "Edit"}], False),
+    ([{"name": "Bash", "command": "ruff format .", "exit_code": 0}], False),   # may have changed files
+    ([{"name": "Bash"}], False),                                               # unknown command
+    ([], True), (None, False),
+])
+def test_a_turn_that_changed_nothing(calls, idle):
+    from orchestrator.floor import changed_nothing
+    assert changed_nothing(calls, "pytest -q") is idle
+
+
+def test_work_sent_back_and_returned_unchanged_asks_the_person_and_their_reply_moves_it_on():
+    v = view("developer", "implemented", turns={"developer": 2})
+    v.sent_back_by = "qa-tester"
+    d = nxt(v)
+    assert isinstance(d, AskHuman) and "qa-tester sent the work back, and developer changed nothing" in d.reason
+    v.human_replied_since_last_turn = True
+    assert nxt(v).participant == "qa-tester"
+
+
 def pol():
     return PipelineFloorPolicy(ROUTE, require_evidence={"qa-tester.report.pass"})
 

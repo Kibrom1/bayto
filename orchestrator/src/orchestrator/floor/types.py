@@ -47,6 +47,7 @@ class ConversationView(BaseModel):
     # A person wrote a note after an earlier test report of the last speaker, which now lets a failure pass. The build
     # may go on to review, but its result says that the tests did not pass.
     failure_accepted: bool = False
+    sent_back_by: str | None = None  # who sent the last speaker back, if that speaker then changed nothing
     # A person wrote a note after the last speaker's reply, so a stuck pipeline has an answer to act on.
     human_replied_since_last_turn: bool = False
 
