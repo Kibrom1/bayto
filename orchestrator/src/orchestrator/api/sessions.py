@@ -932,7 +932,7 @@ async def get_session_artifacts(
             select(Artifact).where(Artifact.session_id == session_id).order_by(Artifact.type.desc(), Artifact.id)
         )).scalars().all()
     return ArtifactsResponse(artifacts=[
-        ArtifactOut(id=r.id, type=r.type, content_json=r.content_json, source_turn_ids=r.source_turn_ids)
+        ArtifactOut(id=r.id, type=r.type, content_json=r.content, source_turn_ids=r.source_turn_ids)
         for r in rows
     ])
 

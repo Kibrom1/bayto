@@ -155,7 +155,7 @@ async def build_record(sessionmaker: async_sessionmaker, session_id: uuid.UUID) 
     def artifact_body(kind: str | tuple[str, ...], empty: str) -> str:
         kinds = (kind,) if isinstance(kind, str) else kind
         found = [a for k in kinds for a in by_type.get(k, [])]
-        text = "\n\n".join(r for r in (_render(a.content_json) for a in found) if r)
+        text = "\n\n".join(r for r in (_render(a.content) for a in found) if r)
         return text or empty
 
     out.append(_section("Synthesis", artifact_body("synthesis", "_No synthesis was written." + ("" if finished else " The session has not finished.") + "_")))

@@ -42,7 +42,7 @@ The Services page in the app can also start and stop Postgres, the API and the o
 
 1. On an empty task list, click **Try a sample discussion**. It creates a real task about release cadence.
 2. Pick a mode (Debate is a good first one) and seat three or four agents. Check the estimated cost and set a dollar cap.
-3. **Start session.** Watch the agents talk. Type into the box to steer them. While it runs you can add a document, a folder or a web page with **Context** in the right-hand column.
+3. **Start session.** Watch the agents talk. Type into the box to steer them. While it runs you can add a document, a folder or a web page with **Context** in the right-hand column. If the agents need your documents from the start, tick **Wait for my documents** first: the room opens paused, and nobody speaks until you have added them and press **Start**.
 4. **End & synthesize.** You get a synthesis (and a minority report for debates). Use **Copy Markdown** or **Download .md**; **Download transcript** saves the whole conversation.
 5. Try it on your own question next. You can create your own specialist agents with **Create agent**.
 
@@ -53,6 +53,7 @@ Build mode works on a repository you choose, on its own branch. A test command i
 - **Cost.** Sessions use your Claude subscription. The dollar cap stops a session before a turn that would cross it. The estimate on the setup page is rough.
 - **Restarts.** If the app restarts while a discussion is running, the session is marked Interrupted. Use **Continue with the same team** in the room to carry on in a new session.
 - **Running out of Claude usage.** The session pauses with the reason and, when Claude says so, the reset time; resume after it. On the setup page you can opt in to a local Ollama model answering a seat instead (needs `OLLAMA_HOST`); those answers are badged "Local model", are usually weaker, and Build sessions never use it. Not yet tried against a real limit.
+- **Attached files** can be text, code, PDF, Word, Excel or PowerPoint, up to 20 MB each. Only the text is read: no pictures, no hidden sheets and no speaker notes. The agents get up to 100,000 characters of each file; when more than about 40,000 are attached in all, each agent sees the parts that fit its work.
 - **Attached folders** are read as a text copy. Files that look like they hold passwords or keys are left out, but do not attach folders you would not paste into a chat.
 - **Attached links** must be public web pages.
 - **Exposing the port beyond localhost.** By default Bayto has no sign-in and is meant for your own machine. If you must reach it from elsewhere, set `BAYTO_API_TOKEN` (a long random string) before starting the orchestrator: every route except `/healthz`, `/app-config` and `/auth/login` then needs `Authorization: Bearer <token>` or the session cookie the web app's sign-in page sets. This is one shared secret, not user accounts, and **not a replacement for a proper reverse proxy**. You still need TLS in front (without it the token and cookie travel in clear text) and should keep `BAYTO_ALLOWED_HOSTS` set to your host name. Failed sign-ins are slowed down, and the token is never passed to the programs Bayto starts.

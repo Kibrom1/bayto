@@ -479,6 +479,27 @@ async def test_a_clear_dissent_produces_exactly_one_consolidated_minority_report
     assert by_type["minority_report"].content_json == dissent
 
 
+async def test_a_result_is_shown_with_its_sections_in_the_order_they_were_written(tmp_path, live_sessionmaker, monkeypatch):
+    """The database sorts keys by length: a plan came after eight headings of numbers because "numbers" is shorter."""
+    import httpx
+
+    from orchestrator.app import app
+    written = {"recommendation": "stay", "agreed_plan": ["ask"], "numbers": {"weekly_saving": 15, "price": 4.2}, "why": "x"}
+    dissent = {"objection": "too slow", "by": "cfo"}
+    session_id = await _make_session(live_sessionmaker, status="cancelled")
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mk_mode_config(roles={"moderator": None, "a": None}), policy=RoundRobinFloorPolicy(),
+                           synthesis=SynthesisResult(content_json=written, source_turn_ids=[], minority_report=dissent))
+    await runner.run_once()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        shown = {a["type"]: a["content_json"] for a in (await client.get(f"/sessions/{session_id}/artifacts")).json()["artifacts"]}
+        record = (await client.get(f"/sessions/{session_id}/export")).text.lower()
+    assert list(shown["synthesis"]) == list(written) and list(shown["synthesis"]["numbers"]) == ["weekly_saving", "price"]
+    assert list(shown["minority_report"]) == list(dissent)
+    assert record.index("agreed_plan") < record.index("numbers")
+
+
 # ---------------------------------------------------------------- self-reported hand-raises
 
 async def test_self_reported_hand_raise_message_is_parsed_and_merged(tmp_path, live_sessionmaker):

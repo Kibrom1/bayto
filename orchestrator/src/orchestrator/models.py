@@ -12,6 +12,7 @@ these tables always knows which session it's tailing; nothing else was invented.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -254,7 +255,15 @@ class Artifact(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("session.id"), nullable=False)
     type: Mapped[str] = mapped_column(String, nullable=False)
     content_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # The same as JSON text, for a result that people read. JSONB sorts keys by the length of their name, so a write-up
+    # that led with the plan came back with whatever had the shortest title first. Null for older results and change sets.
+    content_text: Mapped[str | None] = mapped_column(Text)
     source_turn_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=False, default=list)
+
+    @property
+    def content(self) -> dict:
+        """The content with its sections in the order they were written, where that is known."""
+        return json.loads(self.content_text) if self.content_text else self.content_json
 
 
 class UsageLedger(Base):
