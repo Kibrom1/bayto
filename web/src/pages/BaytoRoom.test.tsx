@@ -320,6 +320,14 @@ describe('BaytoRoom', () => {
     expect(screen.getByRole('tab', { name: /context/i })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('fetches the transcript again after a note to a paused session, whose stream has ended', async () => {
+    await renderWithStatus('needs_human')
+    const streams = (EventSource as unknown as { instances: { url: string }[] }).instances
+    const before = streams.length
+    await userEvent.type(screen.getByLabelText('Interject'), 'Mind the budget{Enter}')
+    await waitFor(() => expect(streams.length).toBeGreaterThan(before))
+  })
+
   it('explains a failed start in one plain line and keeps the raw output behind Technical details', async () => {
     expect(friendlyFailure('while creating the sandbox (sbx env create): SandboxProviderError: boom')).toMatch(/sandbox/)
     expect(friendlyFailure('while creating the sandbox: SandboxCommandError: boom')).toMatch(/couldn't be created/)

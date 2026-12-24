@@ -9,8 +9,9 @@ export interface LiveTurn {
 // makes Pause then Resume work: a paused session's runner ends, so the server ends the stream, and Resume
 // starts a new runner with a new event channel that the old connection would never hear from. Each
 // connection resumes after the last message already seen. A stream that ends while the status is
-// unchanged is NOT reopened, so a stale status can never cause a reconnect loop.
-export function useSessionEvents(sessionId: string, sessionStatus?: string) {
+// unchanged is NOT reopened, so a stale status can never cause a reconnect loop. `refresh` reopens it on purpose: a
+// paused session has no live stream, so the room counts it up after the person wrote or attached something.
+export function useSessionEvents(sessionId: string, sessionStatus?: string, refresh = 0) {
   const [messages, setMessages] = useState<any[]>([])
   const [rollingSummary, setRollingSummary] = useState<string | null>(null)
   const [live, setLive] = useState<Record<string, LiveTurn>>({})
@@ -93,7 +94,7 @@ export function useSessionEvents(sessionId: string, sessionStatus?: string) {
     )
 
     return () => eventSource.close()
-  }, [sessionId, sessionStatus])
+  }, [sessionId, sessionStatus, refresh])
 
   return { messages, rollingSummary, live, connected }
 }
