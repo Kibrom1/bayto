@@ -36,6 +36,11 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | With auto-resume on, a session that hit the usage limit and was later paused by hand was un-paused | medium | pause, resume and end cancel the schedule | `test_what_the_person_does_cancels_the_automatic_resume` | #258 |
+| 2026-12-24 | A repository could be swapped while a Build ran in it, so the change set was read from the wrong one | medium | refused while a session is running (409) | `test_the_repository_cannot_be_swapped_under_a_running_session` | #258 |
+| 2026-12-24 | The task board had no fixed order, and showed the old finished session while a new one was starting | medium | newest first; a running session wins; two queries instead of two per task | `test_tasks_are_listed_newest_first_and_do_not_move_when_one_changes`, `test_a_session_that_is_starting_is_shown_instead_of_the_finished_one` | #258 |
+| 2026-12-24 | A weekly limit's reset date was not understood, so the pause note gave no reset time | low | dates like `resets Oct 26, 9pm` are read and shown | `test_a_weekly_limit_with_a_date_gives_that_day` | #258 |
+| 2026-12-24 | The exported record of a Build said nothing about the code | low | a "Code changes" section with branch, commits, tests, review and pull request | `test_a_build_record_says_what_changed` | #258 |
 | 2026-12-24 | On Resume the host ran `git status` in the repository before undoing git settings the agents may have planted | high | the guard runs first; what it undid is still reported in the change set | `test_tampering_found_on_resume_is_undone_and_still_reported_at_the_end` | #257 |
 | 2026-12-24 | Work that was tested but never committed was still "ready to merge", so the pull request would lack it | high | uncommitted edits make it "needs you" and are named; new files are named | `test_edits_that_were_tested_but_never_committed_are_not_ready_to_merge` | #257 |
 | 2026-12-24 | After `gh` failed once, the retry was refused and blamed on the agents: Bayto's own push had edited `.git/config` | medium | the push no longer writes tracking settings | `test_a_retry_is_not_refused_because_of_baytos_own_push` | #257 |

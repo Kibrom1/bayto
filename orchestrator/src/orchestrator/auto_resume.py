@@ -1,7 +1,7 @@
 """Opt-in: resume a session that paused because Claude's usage limit was reached, once the limit should have reset.
 
 Off unless BAYTO_AUTO_RESUME_ON_LIMIT=1. Only sessions that the runner paused for a usage limit are registered here;
-a session waiting for a person's answer is never touched. Each attempt is one ordinary resume: if the limit is still
+a session waiting for a person's answer is never touched, and a pause, resume or end by a person cancels the schedule. Each attempt is one ordinary resume: if the limit is still
 on, the runner pauses the session again with a new reset time, so there is no tight loop. The schedule is held in
 memory, so it is lost if Bayto restarts (the session then stays paused until someone presses Resume).
 """
@@ -58,7 +58,8 @@ async def resume_due(resume: Callable[[uuid.UUID], Awaitable[str]], now: datetim
         if outcome == "retry":
             _due[session_id] = now + RETRY_AFTER_FAILURE
             continue
-        _due.pop(session_id, None)
+        if _due.get(session_id) == when:  # else the resumed session already hit the limit again and set a new time
+            _due.pop(session_id, None)
         if outcome == "ok":
             resumed.append(session_id)
     return resumed

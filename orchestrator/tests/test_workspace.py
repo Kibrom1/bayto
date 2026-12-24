@@ -1,11 +1,12 @@
 """Build mode B1: task.workspace and its preflight, against real throwaway git repos."""
 import subprocess
+import uuid
 
 import httpx
 import pytest
 
 from orchestrator.app import app
-from orchestrator.models import Task
+from orchestrator.models import Mode, Session, Task
 from orchestrator.workspace import preflight_workspace, valid_branch_name
 
 
@@ -195,3 +196,17 @@ async def test_preflight_suggests_a_test_command_and_shows_who_can_run_it(live_s
     pre = (await _post("/workspaces/preflight", {"repo_path": str(repo), "test_command": "uv run pytest"})).json()
     perms = {p["role"]: p for p in pre["permissions"]}
     assert perms["build-tester"]["can_run_tests"] and "uv run pytest" in perms["build-tester"]["can_run"]
+
+
+async def test_the_repository_cannot_be_swapped_under_a_running_session(live_sessionmaker, repo):
+    created = await _post("/tasks", {"title": "t", "brief": "b", "output_type": "code", "workspace": {"repo_path": str(repo)}})
+    task_id = created.json()["task"]["id"]
+    async with live_sessionmaker() as db:
+        mode = Mode(name=f"build-{uuid.uuid4().hex[:6]}")
+        db.add(mode); await db.flush()
+        db.add(Session(task_id=uuid.UUID(task_id), mode_id=mode.id, status="active")); await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        same = await c.put(f"/tasks/{task_id}/workspace", json={"repo_path": str(repo)})
+        other = await c.put(f"/tasks/{task_id}/workspace", json={"repo_path": str(repo), "test_command": "make test"})
+    assert same.status_code == 200
+    assert other.status_code == 409 and other.json()["detail"]["error"]["code"] == "task_busy"

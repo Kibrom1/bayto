@@ -967,7 +967,8 @@ class ModeratorRunner:
 
     @staticmethod
     def _when(dt: datetime) -> str:
-        return dt.astimezone(timezone.utc).strftime("%H:%M UTC")
+        far = dt - datetime.now(timezone.utc) > timedelta(hours=20)  # a weekly limit: the time alone would mislead
+        return dt.astimezone(timezone.utc).strftime("%b %d, %H:%M UTC" if far else "%H:%M UTC")
 
     async def _handle_limit(self, view: ConversationView, participant: str, hit: LimitHit,
                             cfg: lf.FallbackConfig, span) -> bool:

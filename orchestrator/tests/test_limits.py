@@ -87,3 +87,16 @@ async def test_the_cli_client_carries_the_limit_on_its_error(tmp_path):
     with pytest.raises(ClaudeCliError) as err:
         await ClaudeCliClient(binary=str(p)).run(model="m", system="s", prompt="p")
     assert err.value.limit is not None and err.value.limit.reset_at is not None
+
+
+@pytest.mark.parametrize("text", ["You've hit your weekly limit · resets Oct 26, 9pm (America/New_York)",
+                                  "Weekly limit reached ∙ resets Oct 26 at 9:00 PM (America/New_York)"])
+def test_a_weekly_limit_with_a_date_gives_that_day(text):
+    hit = detect_limit({"is_error": True, "result": text}, now=NOW)
+    assert hit and hit.reset_at == datetime(2026, 10, 27, 1, 0, tzinfo=timezone.utc)
+
+
+def test_a_reset_date_after_new_year_is_next_year_and_a_wrong_date_is_ignored():
+    dec = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+    assert parse_reset("resets Jan 2, 5am (UTC)", now=dec) == datetime(2027, 1, 2, 5, 0, tzinfo=timezone.utc)
+    assert parse_reset("resets Feb 31, 5am (UTC)", now=dec) is None
