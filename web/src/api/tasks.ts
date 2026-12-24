@@ -81,7 +81,7 @@ export async function setRetrieval(taskId: string, semantic: boolean): Promise<R
 export async function listTasks(): Promise<Task[]> {
   const res = await fetch('/tasks')
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /tasks failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -110,7 +110,7 @@ export async function createTask(req: TaskCreateRequest): Promise<Task> {
     body: JSON.stringify(req),
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /tasks failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   const data = await res.json()
   return data.task
@@ -156,7 +156,7 @@ export async function setTaskWorkspace(taskId: string, ws: Workspace): Promise<v
 export async function deleteTask(taskId: string): Promise<void> {
   const res = await fetch(`/tasks/${taskId}`, { method: 'DELETE' })
   if (!res.ok) {
-    throw new ApiError(res.status, `DELETE /tasks/${taskId} failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
 }
 

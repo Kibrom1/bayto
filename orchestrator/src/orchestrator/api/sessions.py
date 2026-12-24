@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -564,6 +565,83 @@ async def resume_session(
     return {"session": {"id": str(session_id), "status": STATUS_STARTING}}
 
 
+# ---------------------------------------------------------------- POST /sessions/{id}/extend
+
+class ExtendRequest(BaseModel):
+    dollars: float = Field(gt=0, allow_inf_nan=False)  # the new total for the session, not an amount on top
+
+
+async def _check_extendable(db, row: Session | None, dollars: float) -> None:
+    if row is None:
+        raise HTTPException(404, detail=_error("not_found", "session not found"))
+    # `failed` with this stop reason is an extended session that could not start again: it may be retried.
+    if row.status not in ("finished", "failed") or row.stop_reason != "budget_exceeded":
+        raise HTTPException(409, detail=_error(
+            "invalid_transition", "only a session that ended because of its budget can be continued with a higher one"))
+    if row.archived_at is not None:
+        raise HTTPException(409, detail=_error("archived", "this session is archived; restore it first"))
+    change = (await db.scalars(select(Artifact).where(Artifact.session_id == row.id,
+                                                      Artifact.type == "change_set"))).first()
+    opened = (change.content_json or {}).get("pull_request") if change else None
+    if opened:
+        raise HTTPException(409, detail=_error(
+            "pull_request_open", f"a pull request was already opened from this session ({opened.get('url')}), and new "
+                                 "commits would not reach it. Start a new session instead"))
+    spent, turns = (await db.execute(
+        select(func.coalesce(func.sum(UsageLedger.cost), 0), func.count(UsageLedger.turn_id))
+        .where(UsageLedger.session_id == row.id))).one()
+    # One more turn and the write-up at the average so far, as the runner reckons it. With less, it would stop at once
+    # and only pay for a second write-up.
+    average = float(spent) / max(turns, 1)
+    needed = float(spent) + average * (3 if row.synthesis_model else 2)
+    if dollars < needed:
+        raise HTTPException(422, detail=_error(
+            "budget_too_low", f"${float(spent):.2f} is already spent, so the new budget must be at least "
+                              f"${math.ceil(needed * 100) / 100:.2f} for one more turn and a new write-up", "dollars"))
+
+
+@router.post("/sessions/{session_id}/extend", status_code=202)
+async def extend_session(
+    session_id: uuid.UUID,
+    req: ExtendRequest,
+    request: Request,
+    sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
+    sandbox_provider=Depends(get_sandbox_provider),
+    summarizer=Depends(get_summarizer),
+    synthesizer=Depends(get_synthesizer),
+    scorer_factory=Depends(get_hand_raise_scorer_factory),
+    login_check=Depends(get_login_check),
+) -> dict:
+    """Raise the budget of a session that ran out of it, and carry on in that same session: who speaks next is worked
+    out from its stored turns, and a Build goes back to its own branch. Its results stay until new ones replace them."""
+    async with sessionmaker() as db:
+        await _check_extendable(db, await db.get(Session, session_id), req.dollars)
+    await login_check()
+    async with sessionmaker() as db:
+        # Locked until the commit below: a double click must not launch two runners.
+        row = await db.get(Session, session_id, with_for_update=True)
+        await _check_extendable(db, row, req.dollars)
+        await _refuse_if_task_busy(db, row)
+        before = (row.budget or {}).get("max_cost")
+        row.budget = {**(row.budget or {}), "max_cost": req.dollars}
+        row.status, row.ended_at = STATUS_STARTING, None
+        audit.emit(action="session.extended", summary=f"Raised the budget to ${req.dollars:.2f} and continued",
+                   task_id=row.task_id, session_id=session_id, subject_type="session", subject_id=session_id,
+                   detail={"from": before, "to": req.dollars})
+        await db.commit()
+    session_failures.pop(session_id, None)
+
+    task = asyncio.create_task(launch_runner(
+        session_id, sessionmaker=sessionmaker, sandbox_provider=sandbox_provider,
+        summarizer=summarizer, synthesizer=synthesizer, scorer_factory=scorer_factory,
+        running_sessions=request.app.state.running_sessions,
+        session_runtimes=request.app.state.session_runtimes,
+    ))
+    _launch_tasks.add(task)  # the event loop only holds weak refs to tasks
+    task.add_done_callback(_launch_tasks.discard)
+    return {"session": {"id": str(session_id), "status": STATUS_STARTING}}
+
+
 # ---------------------------------------------------------------- participant lifecycle (M3.2)
 
 # A session must be genuinely running for a participant-lifecycle change to mean anything
@@ -797,7 +875,8 @@ async def get_session(
         failure_reason=(session_failures.get(session_id) or row.failure_reason) if row.status == "failed" else None,
         stage=session_stages.get(session_id) if row.status == "starting" else None,
         stage_seconds=stage_seconds(session_id) if row.status == "starting" else None,
-        stop_reason=row.stop_reason,
+        # An extended session keeps the old reason until it ends again; while it runs there is none to show.
+        stop_reason=row.stop_reason if row.status in ("finished", "failed", "orphaned") else None,
     ))
 
 

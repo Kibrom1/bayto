@@ -95,7 +95,7 @@ export interface SessionDetailOut {
 export async function listTasks(): Promise<Task[]> {
   const res = await fetch('/tasks')
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /tasks failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -107,7 +107,7 @@ export async function createTask(req: any): Promise<Task> {
     body: JSON.stringify(req),
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /tasks failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   const data = await res.json()
   return data.task
@@ -120,7 +120,7 @@ export async function createSession(req: SessionCreateRequest): Promise<SessionC
     body: JSON.stringify(req),
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -130,7 +130,7 @@ export async function startSession(sessionId: string): Promise<{ session: { id: 
     method: 'POST',
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/start failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -149,7 +149,7 @@ export async function startNewSession(sessionId: string): Promise<void> {
 export async function continueSession(sessionId: string): Promise<SessionCreateResponse> {
   const res = await fetch(`/sessions/${sessionId}/continue`, { method: 'POST' })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/continue failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -157,7 +157,7 @@ export async function continueSession(sessionId: string): Promise<SessionCreateR
 export async function getSessionDetail(sessionId: string): Promise<{ session: SessionDetailOut }> {
   const res = await fetch(`/sessions/${sessionId}`)
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /sessions/${sessionId} failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -165,7 +165,7 @@ export async function getSessionDetail(sessionId: string): Promise<{ session: Se
 export async function getModes(): Promise<any[]> {
   const res = await fetch('/modes')
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /modes failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -173,7 +173,7 @@ export async function getModes(): Promise<any[]> {
 export async function getAgentTemplates(): Promise<any[]> {
   const res = await fetch('/agents/templates')
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /agents/templates failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -185,7 +185,7 @@ export async function interjectSession(sessionId: string, body: string, to?: str
     body: JSON.stringify({ body, to }),
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/interject failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -197,7 +197,7 @@ export async function stopSession(sessionId: string, synthesize: boolean = true,
     body: JSON.stringify({ synthesize, reason }),
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/stop failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -207,7 +207,7 @@ export async function pauseSession(sessionId: string) {
     method: 'POST',
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/pause failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -217,7 +217,20 @@ export async function resumeSession(sessionId: string) {
     method: 'POST',
   })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/resume failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
+  }
+  return res.json()
+}
+
+// Raise the total budget of a session that ran out of it, and carry on in that same session.
+export async function extendSession(sessionId: string, dollars: number) {
+  const res = await fetch(`/sessions/${sessionId}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dollars }),
+  })
+  if (!res.ok) {
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -226,7 +239,7 @@ export async function archiveSession(sessionId: string, archive: boolean = true)
   const op = archive ? 'archive' : 'unarchive'
   const res = await fetch(`/sessions/${sessionId}/${op}`, { method: 'POST' })
   if (!res.ok) {
-    throw new ApiError(res.status, `POST /sessions/${sessionId}/${op} failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   return res.json()
 }
@@ -234,7 +247,7 @@ export async function archiveSession(sessionId: string, archive: boolean = true)
 export async function deleteSession(sessionId: string) {
   const res = await fetch(`/sessions/${sessionId}`, { method: 'DELETE' })
   if (!res.ok) {
-    throw new ApiError(res.status, `DELETE /sessions/${sessionId} failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
 }
 
@@ -248,7 +261,7 @@ export interface ArtifactOut {
 export async function getSessionArtifacts(sessionId: string): Promise<ArtifactOut[]> {
   const res = await fetch(`/sessions/${sessionId}/artifacts`)
   if (!res.ok) {
-    throw new ApiError(res.status, `GET /sessions/${sessionId}/artifacts failed: ${res.status} ${await parseError(res)}`)
+    throw new ApiError(res.status, await parseError(res))
   }
   const body = await res.json()
   return Array.isArray(body?.artifacts) ? body.artifacts : []

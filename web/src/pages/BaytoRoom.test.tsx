@@ -153,6 +153,33 @@ describe('BaytoRoom', () => {
     expect(await screen.findByText('Read: notes.md (whole)')).toBeInTheDocument()
   })
 
+  it('continues a session that ran out of budget with a new total', async () => {
+    Element.prototype.scrollTo ??= () => {} // jsdom has none
+    let status = 'finished'
+    const extend = vi.fn()
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const reply = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.endsWith('/extend')) { extend(JSON.parse(String(init?.body))); status = 'starting'; return reply({}) }
+      if (url.endsWith('/artifacts')) return reply({ artifacts: [{ id: 'a', type: 'synthesis', content_json: { decision: 'Half an answer' }, source_turn_ids: [] }] })
+      return reply({ session: { id: 'session-123', task_id: 't', mode_id: 'build', status, started_at: null, ended_at: null, round: 2,
+        budget: { max_cost: 0.45 }, usage: { tokens_in: 1, tokens_out: 1, cost: 0.32 }, turn_counts: [],
+        stop_reason: status === 'finished' ? 'budget_exceeded' : null } })
+    }))
+    render(<MemoryRouter initialEntries={['/sessions/session-123']}><Routes><Route path="/sessions/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+    expect(await screen.findByText('Half an answer')).toBeInTheDocument()
+    const field = screen.getByLabelText(/new total budget/i)
+    const go = screen.getByRole('button', { name: 'Continue this session' })
+    await userEvent.clear(field)
+    await userEvent.type(field, '0.30')
+    expect(go).toBeDisabled() // less than what is already spent
+    await userEvent.clear(field)
+    await userEvent.type(field, '3')
+    await userEvent.click(go)
+    expect(extend).toHaveBeenCalledWith({ dollars: 3 })
+    await waitFor(() => expect(screen.queryByText('Half an answer')).toBeNull()) // out of date while it runs again
+    expect(screen.queryByLabelText(/new total budget/i)).toBeNull()
+  })
+
   it('says why a finished session ended', async () => {
     const body = JSON.stringify({ session: {
       id: 'session-123', task_id: 't', mode_id: 'debate', status: 'finished', started_at: null, ended_at: null,

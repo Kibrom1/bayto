@@ -39,6 +39,8 @@
 .notice.ok { background: var(--ok-soft); color: var(--ok); }
 .notice.warn { background: var(--warn-soft); color: var(--warn); }
 .notice-actions { margin-top: var(--space-2); }
+.more-budget { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.more-budget .input { width: 6.5rem; }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 1.25rem; transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-3); max-width: min(32rem, calc(100vw - 2rem));
   padding: 0.6rem 1rem; background: var(--ink); color: var(--bg); border-radius: var(--radius-sm); font-size: 0.9rem; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
 .toast.error { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }

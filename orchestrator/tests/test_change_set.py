@@ -96,6 +96,8 @@ def test_an_early_stop_needs_you_even_with_commits(repo):
     commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")
     cs = build_change_set(workspace=_ws(repo), session_id=sid, stop_reason="user_stop", turns=TURNS[:3])
     assert cs["status"] == "needs_you" and "ended early" in cs["open_issues"][0]
+    issue = build_change_set(workspace=_ws(repo), session_id=sid, stop_reason="budget_exceeded", turns=TURNS[:3])["open_issues"][0]
+    assert "its budget ran out" in issue and "budget_exceeded" not in issue
     assert cs["tests"]["exit_code"] == 1 and cs["review"] is None
 
 
@@ -170,3 +172,12 @@ def test_edits_that_were_tested_but_never_committed_are_not_ready_to_merge(repo)
     git(repo, "stash", "-q", "-u"); git(repo, "switch", "-q", "main")
     (repo / "a.py").write_text("the person's own edit\n")  # on another branch: not the team's work
     assert _build(repo, sid)["open_issues"] == []
+
+
+def test_the_command_shown_is_the_one_that_was_run_not_the_first_code_word():
+    """Live, a report that opened with "`with_tax` works as briefed" was shown as "exit 0 with_tax"."""
+    report = ("`with_tax` works as briefed.\n\n- `python3 -m unittest -q` exited 0. Output: `OK`.\n"
+              "- `git diff main` exited 1.\n\nVERDICT: pass")
+    for known in ("python3 -m unittest -q", "make test", None):
+        shown = evidence_from_report(report, known)
+        assert (shown["command"], shown["exit_code"]) == ("python3 -m unittest -q", 0)

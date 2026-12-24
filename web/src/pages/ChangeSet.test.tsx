@@ -40,7 +40,7 @@ describe('ChangeSet', () => {
   it('says plainly when a build is not finished, and what is open', () => {
     render(<ChangeSet artifacts={[art({
       status: 'needs_you', commits: [], tests: null, review: null,
-      open_issues: ['The session ended early (user_stop); review the branch before trusting it.', 'No commits landed on the branch.'],
+      open_issues: ['The session ended early (it was stopped by hand); review the branch before trusting it.', 'No commits landed on the branch.'],
     })]} />)
     expect(screen.getByText('Needs your attention')).toBeInTheDocument()
     expect(screen.getByText(/ended early/)).toBeInTheDocument()
