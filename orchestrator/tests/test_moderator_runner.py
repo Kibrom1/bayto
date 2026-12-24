@@ -32,7 +32,7 @@ from orchestrator.moderator import (
 from orchestrator.pubsub import PubSub
 
 from orchestrator.sandbox.provider import SandboxCommandError
-from orchestrator.sandbox.turns import TurnResult
+from orchestrator.sandbox.turns import Commands, ToolUse, TurnResult
 
 from fakes import FakeSandboxProvider, fake_sandbox
 
@@ -1010,6 +1010,11 @@ def _stream_build_seats(runner, mirror, sandbox, replies):
         if reply is None:  # the run ended with an error result, not a limit
             yield TurnResult(text="", tokens_in=1, tokens_out=1, cost=0.0, session_id="s", is_error=True)
             return
+        if isinstance(reply, tuple):  # (reply, exit code of `pytest -q`)
+            reply, code = reply
+            yield ToolUse("Bash", id="t1")
+            yield Commands(started={"t1": "pytest -q"})
+            yield Commands(exit_codes={"t1": code})
         yield TurnResult(text=reply, tokens_in=1, tokens_out=1, cost=0.0, session_id="s")
 
     send = runner._conversation.send
@@ -1145,8 +1150,50 @@ async def test_build_pipeline_sends_a_bare_pass_back_and_tells_the_tester_why(tm
     assert sandbox.turns == ["architect", "developer", "qa-tester", "qa-tester", "reviewer"]
     prompts = sandbox.prompts
     retry_prompt = prompts[3]  # the tester's second turn
-    assert "without showing its work" in retry_prompt and "exit code" in retry_prompt
+    assert "no passing run" in retry_prompt and "exit code" in retry_prompt
     assert "NOTE:" not in prompts[4]  # the note does not leak into the reviewer's turn
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_a_failing_test_passes_only_when_the_person_accepted_it_and_the_result_says_so(tmp_path, live_sessionmaker, accepted):
+    """A test that cannot run here (no office network) used to leave a Build no way to finish, whatever the person said."""
+    import subprocess
+
+    from orchestrator.floor import PipelineFloorPolicy
+    from orchestrator.workspace import build_branch_name
+
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)  # noqa: E731
+    g("init", "-q", "-b", "main"); g("config", "user.email", "t@e.com"); g("config", "user.name", "t")
+    (repo / "a.txt").write_text("a"); g("add", "."); g("commit", "-q", "-m", "init")
+    (tmp_path / "f").mkdir()
+    session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path / "f", {
+        "architect": ["Plan.\nVERDICT: planned"], "developer": ["ok\nVERDICT: implemented", "same\nVERDICT: implemented"],
+        "qa-tester": [("stock fails\nVERDICT: fail", 1), ("exit code: 0, honest\nVERDICT: pass", 1), ("again\nVERDICT: pass", 1)],
+        "reviewer": ["ok\nVERDICT: approve"]})
+    runner._policy = PipelineFloorPolicy(BUILD_ROUTE, require_evidence={"qa-tester.report.pass"})
+    g("switch", "-q", "-c", build_branch_name(session_id)); (repo / "new.py").write_text("1\n")
+    g("add", "."); g("commit", "-q", "-m", "feat: new"); g("switch", "-q", "main")
+    async with live_sessionmaker() as db:
+        task = await db.get(Task, (await db.get(Session, session_id)).task_id)
+        task.workspace = {"repo_path": str(repo), "base_branch": "main", "test_command": "pytest -q"}
+        await db.commit()
+    for _ in range(3):
+        await runner.run_once()
+    if accepted:
+        await runner._conversation.send(sender="human", to=["*"], kind="note", body="The stock test may fail here.")
+
+    result = await _run_to_stop(runner)
+
+    if not accepted:  # the claim "exit code: 0" does not count against what was recorded
+        assert result.reason == "needs_human" and sandbox.turns[-2:] == ["qa-tester", "qa-tester"]
+        return
+    assert result.reason == "build-complete"
+    async with live_sessionmaker() as db:
+        change = await db.scalar(select(Artifact.content_json).where(Artifact.session_id == session_id, Artifact.type == "change_set"))
+    assert change["status"] == "needs_you" and change["tests"]["exit_code"] == 1
+    assert "`pytest -q` ended with exit code 1" in change["open_issues"][0]
 
 
 async def test_finished_build_session_gets_a_change_set_read_from_the_repo(tmp_path, live_sessionmaker):

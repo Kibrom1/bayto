@@ -114,10 +114,29 @@ GOOD = "Ran `pytest -q`\nexit code: 0\n12 passed in 1.2s\nVERDICT: pass"
     ("Ran `pytest`; looks good", False),                            # command but no exit code
     ("exit code: 0 (trust me)", False),                              # exit code but no command
     ("`pytest` exit code: 1\n`pytest -k x` exit code: 0", False),   # any non-zero exit contradicts a pass
+    ("- **Command:** `pytest -q`\n- **Exit code:** 0.", True),       # bold marks are not part of the wording
     ("", False), (None, False),
 ])
 def test_evidence_ok(text, ok):
     assert evidence_ok(text) is ok
+
+
+@pytest.mark.parametrize("command,calls,ok", [
+    ("pytest -q", [("pytest -q", 0)], True),
+    ("pytest -q", [("pytest  -q 2>&1", 0)], True),
+    ("pytest -q", [("pytest -q", 1), ("pytest -q", 0)], True),      # the last run counts
+    ("pytest -q", [("pytest -q", 0), ("pytest -q", 1)], False),
+    ("pytest -q", [("pytest -q tests/test_a.py", 0)], False),        # one file is not the suite
+    ("ruff . && pytest", [("ruff .", 0), ("pytest", 0)], True),
+    ("ruff . && pytest", [("ruff .", 1), ("pytest", 0)], False),
+    ("ruff . && pytest", [("pytest", 0)], False),
+])
+def test_what_bayto_recorded_decides_whether_the_tests_passed(command, calls, ok):
+    """An honest tester wrote that its tool prints no exit code, and a Build that had passed was paused."""
+    recorded = [{"name": "Read"}, *({"name": "Bash", "command": c, "exit_code": e} for c, e in calls)]
+    assert evidence_ok("It passed; the tool printed no exit code.", recorded, command) is ok
+    if not ok and command == "pytest -q" and calls[-1][0] == command:
+        assert evidence_ok(GOOD, recorded, command) is False  # whatever the report says
 
 
 def pol():
@@ -130,9 +149,21 @@ def test_a_bare_pass_is_sent_back_to_the_tester_then_escalated():
     assert isinstance(d, AskHuman) and "exit code of 0" in d.reason
 
 
+def test_a_reply_after_that_pause_gives_the_tester_another_turn():
+    v = view("qa-tester", "pass", consecutive=2)
+    v.human_replied_since_last_turn = True
+    assert pol().next(v, []) == Grant(participant="qa-tester", reason="report-evidence")
+
+
 def test_a_pass_with_evidence_moves_on():
     v = view("qa-tester", "pass")
     v.last_evidence_ok = True
+    assert pol().next(v, []).participant == "reviewer"
+
+
+def test_a_failure_the_person_accepted_goes_on_to_review():
+    v = view("qa-tester", "pass", consecutive=1)
+    v.failure_accepted = True
     assert pol().next(v, []).participant == "reviewer"
 
 

@@ -444,6 +444,28 @@ def test_parse_stream_line_events():
     assert r == TurnResult(text="hello", tokens_in=12, tokens_out=7, cost=0.5, session_id="s1")
     assert parse_stream_line("not json") is None
     assert parse_stream_line(_json.dumps({"type": "system"})) is None
+
+
+def test_a_command_and_how_it_ended_are_read_from_the_turn_stream():
+    """The shapes are from a real turn: a failed command, a passing one, a refused one and one left in the background."""
+    from orchestrator.sandbox.turns import Commands
+
+    def call(id_, command, **extra):
+        return _json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": id_, "name": "Bash", "input": {"command": command, **extra}}]}})
+
+    def end(id_, content, is_error, detail=None):
+        return _json.dumps({"type": "user", "tool_use_result": detail, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id_, "content": content, "is_error": is_error}]}})
+
+    assert parse_stream_line(call("t1", "pytest -q")) == Commands(started={"t1": "pytest -q"})
+    assert parse_stream_line(end("t1", "Exit code 2\nERROR: x", True)) == Commands(exit_codes={"t1": 2})
+    assert parse_stream_line(end("t1", [{"type": "text", "text": "3 passed"}], False)) == Commands(exit_codes={"t1": 0})
+    assert parse_stream_line(end("t1", "This command requires approval", True)) is None
+    assert parse_stream_line(end("t1", "Command running in background", False, {"backgroundTaskId": "b1"})) is None
+    assert parse_stream_line(end("t1", "", False, {"interrupted": True})) is None
+    assert parse_stream_line(call("t1", "pytest -q", run_in_background=True)) is None
+    assert parse_stream_line(_json.dumps({"type": "user", "message": {"content": "hello"}})) is None
     err = parse_stream_line(_json.dumps({"type": "result", "subtype": "error_max_turns", "result": ""}))
     assert err.is_error
 

@@ -101,6 +101,17 @@ def test_an_early_stop_needs_you_even_with_commits(repo):
     assert cs["tests"]["exit_code"] == 1 and cs["review"] is None
 
 
+def test_a_finished_build_without_a_seen_passing_run_is_not_called_ready(repo):
+    sid = uuid.uuid4()
+    commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")
+    ws = {**_ws(repo), "test_command": "pytest -q"}
+    turns = [("build-developer", "ok"), ("build-tester", "It passed; the tool printed no exit code.\nVERDICT: pass")]
+    said, seen = (build_change_set(workspace=ws, session_id=sid, stop_reason="build_complete", turns=turns, tester_calls=calls)
+                  for calls in (None, [{"name": "Bash", "command": "pytest -q", "exit_code": 0}]))
+    assert said["status"] == "needs_you" and "Nothing shows that `pytest -q` passed" in said["open_issues"][0]
+    assert seen["status"] == "ready_to_merge" and (seen["tests"]["command"], seen["tests"]["exit_code"]) == ("pytest -q", 0)
+
+
 def test_no_branch_means_no_change_set(repo):
     assert build_change_set(workspace=_ws(repo), session_id=uuid.uuid4(), stop_reason="build_complete", turns=TURNS) is None
 

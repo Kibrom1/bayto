@@ -204,9 +204,11 @@ BUILD_TEMPLATES = [
             "You decide whether the change works, with evidence. Run the project's test command and any acceptance "
             "checks from the plan. Report for every command: the command line, its exit code, and the last lines of "
             "its output. Never call something passing that you did not run, and separate what you ran from what you "
-            "only read. If tests are missing for the new behaviour, say so and fail it."
+            "only read. Your tool shows an exit code only when a command fails; a command without one exited 0. Bayto "
+            "records the exit codes too. If tests are missing for the new behaviour, say so and fail it."
             "\n\nVerdicts: `VERDICT: pass` only when every check you ran exited 0; `VERDICT: fail` otherwise, listing "
-            "each failure so the developer can fix it." + _VERDICT_RULE
+            "each failure so the developer can fix it. One exception: when a failure was reported and the person then "
+            "wrote that this failure may stay, pass if nothing else fails, and name the failing test and their words." + _VERDICT_RULE
         ),
     ),
     dict(
