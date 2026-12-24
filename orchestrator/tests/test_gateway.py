@@ -226,6 +226,18 @@ def test_script_without_override_sets_nothing_and_reads_the_model_from_team_tsv(
     assert "--model claude-haiku-5-5 " in done.stdout and "BASE=unset" in done.stdout and "TOKEN=unset" in done.stdout
 
 
+def test_a_turn_loads_only_the_tools_its_role_may_use_and_nothing_of_the_accounts_own(tmp_path):
+    home = _fake_home(tmp_path, "claude-haiku-5-5")
+    flags = ["--allowedTools", "Read", "Grep", "Bash(git diff:*)", "Bash(touch /x/*)", "Edit(/repo/**)",
+             "--disallowedTools", "Write", "Bash(git push:*)", "--permission-mode", "dontAsk"]
+    (home / "work" / "factory" / "tool-flags" / "dev").write_text("".join(f + "\n" for f in flags))
+    done = _run_script(home, TURN_SCRIPT, ["dev"], "hello\n")
+    assert done.returncode == 0, done.stderr
+    args = done.stdout.splitlines()[0]
+    assert " --tools Read,Grep,Bash,Edit --strict-mcp-config --disable-slash-commands " in args
+    assert " ".join(flags) in args  # the permissions themselves are unchanged
+
+
 def test_script_refuses_a_variable_that_is_not_anthropic(tmp_path):
     home = _fake_home(tmp_path, "x")
     done = _run_script(home, TURN_SCRIPT_OVERRIDE, ["dev", "m"], "1\nLD_PRELOAD=/evil.so\nprompt\n")
