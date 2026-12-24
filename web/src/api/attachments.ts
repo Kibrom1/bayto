@@ -33,12 +33,16 @@ const roomOnly = (sessionId: string) => (sessionId ? `?session_id=${encodeURICom
 // `roles` limits who can read it from the start (omit for everyone); sent only when given.
 const roleParams = (roles?: string[] | null) => (roles ? roles.map((r) => `&roles=${encodeURIComponent(r)}`).join('') : '')
 
-export const attachFile = (taskId: string, file: File, sessionId: string, roles?: string[] | null) =>
-  fetch(`/tasks/${taskId}/attachments/file?name=${encodeURIComponent(file.name)}${room(sessionId)}${roleParams(roles)}`, {
+const MAX_FILE_MB = 20 // as on the server, which would close the connection halfway and leave no reason to show
+
+export const attachFile = async (taskId: string, file: File, sessionId: string, roles?: string[] | null) => {
+  if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`${file.name} is larger than ${MAX_FILE_MB} MB`)
+  return fetch(`/tasks/${taskId}/attachments/file?name=${encodeURIComponent(file.name)}${room(sessionId)}${roleParams(roles)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
   }).then((r) => ok<Attachment>(r))
+}
 
 export const attachFolder = (taskId: string, path: string, sessionId: string, roles?: string[] | null) =>
   fetch(`/tasks/${taskId}/attachments/folder${roomOnly(sessionId)}`, json(roles ? { path, roles } : { path })).then((r) => ok<Attachment>(r))

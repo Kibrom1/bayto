@@ -48,6 +48,18 @@ describe('ContextCard passages', () => {
 })
 
 describe('ContextCard', () => {
+  it('offers Office files, and names a file that is too large without sending it', async () => {
+    mockApi()
+    render(<ContextCard taskId="t1" sessionId="s1" />)
+    const input = await screen.findByLabelText('Choose files to attach')
+    expect(input.getAttribute('accept')).toContain('.docx')
+    const big = new File(['x'], 'plan.docx')
+    Object.defineProperty(big, 'size', { value: 21 * 1024 * 1024 })
+    await userEvent.setup().upload(input, big)
+    expect(await screen.findByText(/plan\.docx is larger than 20 MB/)).toBeInTheDocument()
+    expect(calls.some((c) => c.url.includes('/attachments/file'))).toBe(false)
+  })
+
   it('says what the agents can and cannot reach, and starts empty', async () => {
     mockApi()
     render(<ContextCard taskId="t1" sessionId="s1" />)

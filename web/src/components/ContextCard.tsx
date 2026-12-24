@@ -172,7 +172,7 @@ export function ContextCard({ taskId, sessionId, roles = [], onCount }: { taskId
       )}
 
       <div className="context-actions">
-        <input ref={fileRef} type="file" multiple hidden accept=".txt,.md,.markdown,.pdf,.csv,.json,.yaml,.yml,.py,.js,.ts,.tsx,.html,.sql,.sh,.log" onChange={(e) => onFiles(e.target.files)} aria-label="Choose files to attach" />
+        <input ref={fileRef} type="file" multiple hidden accept=".txt,.md,.markdown,.pdf,.docx,.docm,.xlsx,.xlsm,.pptx,.pptm,.csv,.tsv,.json,.yaml,.yml,.py,.js,.ts,.tsx,.html,.sql,.sh,.log" onChange={(e) => onFiles(e.target.files)} aria-label="Choose files to attach" />
         <button type="button" className="btn sm" disabled={busy} onClick={() => fileRef.current?.click()}>Add file</button>
         <button type="button" className="btn sm" disabled={busy} aria-expanded={adding === 'folder'} onClick={() => { setAdding(adding === 'folder' ? null : 'folder'); setValue(''); setError(null) }}>Add folder</button>
         <button type="button" className="btn sm" disabled={busy} aria-expanded={adding === 'url'} onClick={() => { setAdding(adding === 'url' ? null : 'url'); setValue(''); setError(null) }}>Add link</button>
