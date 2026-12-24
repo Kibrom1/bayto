@@ -20,6 +20,10 @@ stop_rules:
   urgency_boost_multiplier: 1.3
   max_consecutive_grants: 2
   urgency_boost_reasons: [new_point, disagree]
+seat_prompt_hint: >
+  This is a brainstorm. Follow the current phase. While ideas are being gathered, give several short,
+  different ideas, including unusual ones, build on other people's, and do not judge any. Do not repeat
+  an idea that is already on the table.
 synthesis_prompt_hint: >
   Group the ideas raised into clusters of genuinely similar/overlapping ideas (not one
   cluster per idea). Rank clusters by a combination of feasibility (realistic given stated

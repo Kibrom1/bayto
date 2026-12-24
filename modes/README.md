@@ -10,7 +10,8 @@ table, and an optional moderator role. Parsed by `acp.modes.load_mode` into a `M
 modes -- all three use a `"*"` wildcard `roles` key (an open roster of ad hoc agent-template
 instances, not a fixed team; see `acp.modes.ModeConfig.roles`'s docstring) and an optional
 `synthesis_prompt_hint` (debate/brainstorm only) that steers the end-of-session Synthesizer's
-system prompt without a new per-mode synthesizer class. `orchestrator/src/orchestrator/seed.py`
+system prompt without a new per-mode synthesizer class. `seat_prompt_hint` is what every seat is told on each
+turn about how the mode works. `orchestrator/src/orchestrator/seed.py`
 ensures a matching `Mode` DB row exists for each -- run it (`python -m orchestrator.seed`)
 after editing any of these files so the DB row stays in sync; these YAML files themselves are
 never round-tripped into the DB at session-run time (`modes_registry.resolve_mode` always

@@ -1644,3 +1644,37 @@ async def test_the_live_report_leaves_out_attachments_hidden_from_the_seat(tmp_p
     patched = [e for e in events if e["type"] == "message_meta"]
     assert [r["name"] for r in patched[0]["data"]["meta"]["attachments"]] == ["notes.md"]
     assert "contract.md" not in json.dumps(patched)
+
+
+# ---------------------------------------------------------------- how a mode works
+
+async def test_seats_are_told_how_their_mode_works(tmp_path, live_sessionmaker):
+    """Live, a "debate" had two agents agree in their first turns: nothing told them it was one."""
+    from dataclasses import replace
+
+    from orchestrator.modes_registry import resolve_mode
+    session_id = await _make_session(live_sessionmaker)
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    for name, words in (("debate", "main alternative"), ("brainstorm", "different ideas"), ("open-chat", "nothing new")):
+        runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                               mode=replace(resolve_mode(name), floor_policy="round-robin"), policy=RoundRobinFloorPolicy())
+        assert words in await runner._build_context(await runner._build_view()), name
+
+
+async def test_a_lap_without_a_new_argument_ends_a_round_robin_discussion(tmp_path, live_sessionmaker):
+    from dataclasses import replace
+
+    session_id = await _make_session(live_sessionmaker)
+    for i, role in enumerate(("a", "b", "c", "d")):
+        await _seat(live_sessionmaker, session_id, role, i)
+    mode = mk_mode_config(roles={"moderator": None, "*": None})
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mode, policy=RoundRobinFloorPolicy())
+    view = await runner._build_view()
+    def limit(muted):
+        return runner._stale_limit(view.model_copy(update={"muted": set(muted)}))
+    assert limit([]) == 3                       # never above the mode's own limit
+    assert limit(["d", "c"]) == 2               # two agents: both had their chance
+    assert limit(["d", "c", "b"]) == 2          # one short reply never ends it
+    runner._mode = replace(mode, phases=[{"name": "diverge"}])
+    assert limit(["d", "c"]) == 3               # phases have their own limits

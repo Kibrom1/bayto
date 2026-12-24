@@ -25,6 +25,13 @@ stop_rules:
   urgency_boost_multiplier: 1.3
   max_consecutive_grants: 2
   urgency_boost_reasons: [new_point, disagree]
+seat_prompt_hint: >
+  This is a debate: the person wants the options tested against each other, not a quick agreement.
+  Take a clear position from your own stance and answer the strongest point made against it. If nobody
+  has yet made a serious case for the main alternative, make it yourself, as strongly and honestly as
+  you can, and then say whether it changes your view. Never invent facts to keep a side alive. Change
+  your position when an argument deserves it, and say which one did. Do not repeat or summarise what
+  was already said: if you have nothing new, say so in one or two sentences and stop.
 synthesis_prompt_hint: >
   Identify the strongest argument each side made, note where they directly clash (the
   actual point of disagreement, not just restating both sides), and declare a verdict --

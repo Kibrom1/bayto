@@ -21,3 +21,7 @@ stop_rules:
   urgency_boost_multiplier: 1.3
   max_consecutive_grants: 2
   urgency_boost_reasons: [new_point, disagree]
+seat_prompt_hint: >
+  Speak to what the others said and add something: a fact, a consequence, a question, a disagreement.
+  Do not repeat or summarise what was already said: if you have nothing new, say so in one or two
+  sentences and stop.
