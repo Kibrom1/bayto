@@ -136,7 +136,7 @@ export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, dis
                 <div className="roster-name">{info.name}{m && <span className="chip muted-chip">Muted</span>}</div>
                 <div className="roster-sub">
                   {[info.stance, tc.model ? modelLabel(catalog, tc.model) : null, `${tc.turns} ${tc.turns === 1 ? 'turn' : 'turns'}`]
-                    .filter(Boolean).map((part, i, all) => <span className="roster-part" key={i}>{part}{i < all.length - 1 && <span aria-hidden="true">&nbsp;· </span>}</span>)}
+                    .filter(Boolean).map((part, i, all) => <span className="roster-part" key={i}>{part}{i < all.length - 1 && <span className="roster-dot" aria-hidden="true">·</span>}</span>)}
                 </div>
               </div>
               {role in live && <span className="speaking" role="img" aria-label="Speaking now" />}
