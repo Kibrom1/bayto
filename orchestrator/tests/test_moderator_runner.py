@@ -1731,6 +1731,40 @@ async def test_a_lap_without_a_new_argument_ends_a_round_robin_discussion(tmp_pa
     assert limit(["d", "c"]) == 3               # phases have their own limits
 
 
+async def test_refining_a_plan_everybody_agrees_on_is_not_a_new_argument_once_all_have_spoken_twice(tmp_path, live_sessionmaker):
+    """Live, two agents agreed on a plan by turn 5 and spent another six turns adding details to it."""
+    from dataclasses import replace
+
+    from orchestrator.models import Session as SessionRow
+    session_id = await _make_session(live_sessionmaker)
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    await _seat(live_sessionmaker, session_id, "b", 1)
+    judged = SummaryResult(summary="s", has_new_argument=True, settled=True)
+    mode = mk_mode_config()
+
+    async def stale_after(turns, *, settled=True, notes="", **changes):
+        runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                               mode=replace(mode, **changes), policy=RoundRobinFloorPolicy(),
+                               summaries=[judged.model_copy(update={"settled": settled})])
+        runner._grant_notes = notes
+        async with live_sessionmaker() as db:
+            await db.execute(delete(Turn).where(Turn.session_id == session_id))
+            row = await db.get(SessionRow, session_id)
+            row.rolling_summary_through_seq, row.stale_argument_count = len(turns) - 1, 0
+            await db.commit()
+        await _add_turns(live_sessionmaker, session_id, [(r, 1, 0) for r in turns])
+        await runner._update_rolling_summary()
+        async with live_sessionmaker() as db:
+            return (await db.get(SessionRow, session_id)).stale_argument_count
+
+    assert await stale_after("abab") == 0                  # b's own second turn still counts
+    assert await stale_after("ababa") == 1
+    assert await stale_after("aaaab") == 0                 # b has hardly spoken
+    assert await stale_after("ababa", settled=False) == 0  # somebody disagrees: go on
+    assert await stale_after("ababa", notes="The person says: what about Sundays?") == 0
+    assert await stale_after("ababa", phases=[{"name": "diverge"}]) == 0
+
+
 async def _add_turns(sessionmaker, session_id, turns):
     """turns: (role, round, cost), in speaking order."""
     async with sessionmaker() as session:

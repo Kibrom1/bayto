@@ -37,6 +37,7 @@ tracer = trace.get_tracer(__name__)
 class SummaryResult(BaseModel):
     summary: str
     has_new_argument: bool  # feeds the no-new-arguments-for-K-turns stop condition
+    settled: bool = False  # everybody recommends the same course; what they still add only refines it
 
 
 class Summarizer(Protocol):
@@ -58,8 +59,12 @@ def _tool_definition() -> dict:
             "properties": {
                 "summary": {"type": "string"},
                 "has_new_argument": {"type": "boolean"},
+                "settled": {"type": "boolean", "description": (
+                    "True when every participant now recommends the same course of action to the person, even if they "
+                    "still add details, conditions or corrections to it. False while anyone recommends a different "
+                    "course, disputes a point that would change it, or has not given a position yet.")},
             },
-            "required": ["summary", "has_new_argument"],
+            "required": ["summary", "has_new_argument", "settled"],
         },
     }
 

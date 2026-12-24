@@ -45,7 +45,7 @@ def test_backend_auto_selects_cli_without_a_key(monkeypatch):
 
 async def test_summarizer_works_through_the_cli_client(tmp_path, monkeypatch):
     out = tmp_path / "out.json"
-    out.write_text(_envelope('```json\n{"summary": "S", "has_new_argument": true}\n```'))
+    out.write_text(_envelope('```json\n{"summary": "S", "has_new_argument": true, "settled": true}\n```'))
     argv_log = tmp_path / "argv.txt"
     binary = _fake_claude(tmp_path, f'printf "%s\\n" "$@" > {argv_log}\nenv | grep -c ANTHROPIC_API_KEY >> {argv_log}\ncat {out}\n')
     monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-leak")
@@ -122,7 +122,7 @@ async def test_a_wrong_shape_reply_is_retried_with_the_problem_stated(tmp_path):
     bad = tmp_path / "bad.json"
     good = tmp_path / "good.json"
     bad.write_text(_envelope('{"summary": "only this"}'))
-    good.write_text(_envelope('{"summary": "S", "has_new_argument": true}'))
+    good.write_text(_envelope('{"summary": "S", "has_new_argument": true, "settled": true}'))
     seen = tmp_path / "prompts.txt"
     # First call answers badly; the second (whose prompt now names the problem) answers correctly.
     script = (f'printf "%s\\n---\\n" "$2" >> {seen}\n'
@@ -130,7 +130,7 @@ async def test_a_wrong_shape_reply_is_retried_with_the_problem_stated(tmp_path):
     client = ClaudeCliClient(binary=_fake_claude(tmp_path, script))
     resp = await client.messages.create(model="m", max_tokens=1, system="s",
                                         messages=[{"role": "user", "content": "q"}], tools=[SUMMARY_TOOL])
-    assert resp.content[0].input == {"summary": "S", "has_new_argument": True}
+    assert resp.content[0].input == {"summary": "S", "has_new_argument": True, "settled": True}
     assert "missing required field 'has_new_argument'" in seen.read_text()
 
 
@@ -230,7 +230,7 @@ async def test_what_a_call_cost_is_collected_once_and_a_rejected_reply_counts_to
     """The moderator pays for the retry as well; outside collect() nothing is kept."""
     bad, good, n = tmp_path / "bad.json", tmp_path / "good.json", tmp_path / "n"
     bad.write_text(_envelope("not json", total_cost_usd=0.02))
-    good.write_text(_envelope('{"summary": "S", "has_new_argument": true}', total_cost_usd=0.03))
+    good.write_text(_envelope('{"summary": "S", "has_new_argument": true, "settled": true}', total_cost_usd=0.03))
     binary = _fake_claude(tmp_path, f"if [ -e {n} ]; then cat {good}; else touch {n}; cat {bad}; fi\n")
     summarizer = AnthropicSummarizer(model="m", client=ClaudeCliClient(binary=binary))
     with spend.collect() as spent:

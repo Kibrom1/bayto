@@ -1624,13 +1624,31 @@ class ModeratorRunner:
                 return
             row.rolling_summary = result.summary
             row.rolling_summary_through_seq = new_turns[-1].seq
-            row.stale_argument_count = 0 if result.has_new_argument else row.stale_argument_count + 1
+            new = result.has_new_argument and not (
+                result.settled and await self._only_refining(session, new_turns[-1].seq))
+            row.stale_argument_count = 0 if new else row.stale_argument_count + 1
             await session.commit()
             
             self._pubsub.publish({
                 "type": "rolling_summary",
                 "data": {"summary": result.summary}
             })
+
+    async def _only_refining(self, session, seq: int) -> bool:
+        """When all seats recommend the same course, is what turn `seq` adds only detail? A good agent always finds one
+        more condition or date, so "a new argument" alone kept such discussions going to the round limit. Before that
+        everybody has had two turns, one to take a position and one to test the others'. An answer to a note from the
+        person is never only detail, and phases have their own limits."""
+        if self._mode.phases or self._grant_notes:
+            return False
+        spoken = (await session.execute(
+            select(func.count(Turn.id)).select_from(SessionAgent)
+            .outerjoin(Turn, (Turn.session_id == SessionAgent.session_id) & (Turn.speaker_id == SessionAgent.agent_id)
+                       & (Turn.seq < seq))
+            .where(SessionAgent.session_id == self._session_id, SessionAgent.muted.is_(False),
+                   SessionAgent.removed_at.is_(None))
+            .group_by(SessionAgent.agent_id))).scalars().all()
+        return bool(spoken) and min(spoken) >= 2
 
     async def _to_turn_summary(self, session, turn: Turn) -> TurnSummary:
         agent = await session.get(Agent, turn.speaker_id)
