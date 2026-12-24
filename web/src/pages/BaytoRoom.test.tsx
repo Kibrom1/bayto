@@ -207,6 +207,25 @@ describe('BaytoRoom', () => {
     expect(screen.getByRole('link', { name: 'See the earlier answer' })).toHaveAttribute('href', '/room/s1')
   })
 
+  it.each([true, false])('opens the follow-up paused when the person has documents to add first: %s', async (docsFirst) => {
+    Element.prototype.scrollTo ??= () => {}
+    const posted: [string, unknown][] = []
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const reply = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (init?.method === 'POST') { posted.push([url, init.body ? JSON.parse(String(init.body)) : null]); return reply({ session: { id: 's2' } }) }
+      if (url === '/modes') return reply([{ id: 'm', name: 'debate' }])
+      if (url.endsWith('/artifacts')) return reply({ artifacts: [] })
+      if (!url.startsWith('/sessions/')) return reply([])
+      return reply({ session: { id: 's1', task_id: 't', mode_id: 'm', status: 'finished', started_at: null, ended_at: null, round: 1, budget: null,
+        usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [], stop_reason: 'staleness', follow_up: null } })
+    }))
+    render(<MemoryRouter initialEntries={['/room/s1']}><Routes><Route path="/room/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+    const box = await screen.findByLabelText('Ask this team a follow-up question')
+    if (docsFirst) await userEvent.click(screen.getByLabelText('Wait for my documents'))
+    await userEvent.type(box, 'Here is the second quote.{Enter}')
+    await waitFor(() => expect(posted.at(-1)).toEqual(['/sessions/s2/start', docsFirst ? { paused: true } : null]))
+  })
+
   it('asks a finished Build for a further change', async () => {
     Element.prototype.scrollTo ??= () => {}
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => {

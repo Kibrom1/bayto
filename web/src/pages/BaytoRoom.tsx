@@ -116,13 +116,14 @@ function MoreBudget({ spent, cap, onContinue }: { spent: number; cap: number | n
   )
 }
 
-function FollowUp({ build, onAsk }: { build: boolean; onAsk: (question: string) => Promise<void> }) {
+function FollowUp({ build, onAsk }: { build: boolean; onAsk: (question: string, docsFirst: boolean) => Promise<void> }) {
   const [question, setQuestion] = useState('')
+  const [docsFirst, setDocsFirst] = useState(false)
   const [busy, setBusy] = useState(false)
   async function ask() {
     if (busy || !question.trim()) return
     setBusy(true)
-    await onAsk(question.trim())
+    await onAsk(question.trim(), docsFirst)
     setBusy(false)
   }
   return (
@@ -132,6 +133,9 @@ function FollowUp({ build, onAsk }: { build: boolean; onAsk: (question: string) 
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask() } }} />
       <button type="submit" className="btn primary" disabled={busy || !question.trim()}>Ask</button>
+      <label className="docs-first" title="Opens the new room paused, so you can add documents there before anybody speaks">
+        <input type="checkbox" checked={docsFirst} onChange={(e) => setDocsFirst(e.target.checked)} /> Wait for my documents
+      </label>
     </form>
   )
 }
@@ -292,10 +296,10 @@ function Room({ sessionId }: { sessionId?: string }) {
     flash('Transcript downloaded')
   }
 
-  async function continueWithSameTeam(question?: string) {
+  async function continueWithSameTeam(question?: string, docsFirst = false) {
     try {
       const made = await continueSession(sessionId!, question)
-      await startNewSession(made.session.id)
+      await startNewSession(made.session.id, docsFirst)
       navigate(`/room/${made.session.id}`)
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Could not continue the session', true)
@@ -584,7 +588,7 @@ function Room({ sessionId }: { sessionId?: string }) {
           {sendBlocked === 'ended' ? (
             <div className="ended-bar">
               {canAsk ? <FollowUp build={isBuild} onAsk={continueWithSameTeam} /> : <span>Session ended.</span>}
-              <Link className={`btn${canAsk ? '' : ' primary'}`} to={`/setup/${session.task_id}`}>Start a new session</Link>
+              <Link className={`btn${canAsk || !modeName ? '' : ' primary'}`} to={`/setup/${session.task_id}`}>Start a new session</Link>
               <button type="button" className="btn" aria-label="Export decision record" onClick={() => run(() => exportSession(sessionId!), 'Decision record downloaded')}>Export</button>
             </div>
           ) : (
