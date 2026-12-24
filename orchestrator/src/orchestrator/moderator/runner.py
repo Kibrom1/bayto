@@ -549,6 +549,10 @@ class ModeratorRunner:
         row = await session.get(SessionRow, self._session_id)
         if await self._accepted_before(session, row.follow_up) is not None:
             return True
+        return await self._note_after_report(session, speaker)
+
+    async def _note_after_report(self, session, speaker: str | None, *, upcoming: bool = False) -> bool:
+        """`upcoming`: the seat is about to report again, so any note since its first report counts."""
         replies = (await session.execute(
             select(MessageRow.seq, MessageRow.body).where(MessageRow.session_id == self._session_id,
                                                           MessageRow.from_ == speaker, MessageRow.kind != "assignment")
@@ -557,7 +561,8 @@ class ModeratorRunner:
         return reported is not None and bool(await session.scalar(
             select(func.count()).select_from(MessageRow).where(
                 MessageRow.session_id == self._session_id, MessageRow.from_ == "human",
-                MessageRow.kind == "note", MessageRow.seq > reported, MessageRow.seq < replies[-1][0])))
+                MessageRow.kind == "note", MessageRow.seq > reported,
+                *([] if upcoming else [MessageRow.seq < replies[-1][0]]))))
 
     async def _grants_this_window(self, session) -> dict[str, int]:
         """The speaking-time cap only ever needs the trailing streak of consecutive grants
@@ -1462,6 +1467,13 @@ class ModeratorRunner:
             prev_summaries.append(recalled)
 
         if self._pipeline:
+            async with self._sessionmaker() as session:
+                if self._grant_seat and await self._note_after_report(session, self._grant_seat, upcoming=True):
+                    # In the turn, not only in the role brief: a team that is already running has the brief it started with.
+                    task_text += ("\n\nThe person wrote a note after you had reported on the tests. If it says that a failing "
+                                  "test may stay, that decides it: when nothing else fails, report `VERDICT: pass`, name the "
+                                  "failing test and quote the note. Bayto shows the result as \"tests did not pass\", so a pass "
+                                  "hides nothing. If the note is about something else, judge as usual.")
             return self._pipeline_context(task_text, summary, prev_summaries, view)
 
         lines = []

@@ -1264,6 +1264,8 @@ async def test_a_failing_test_passes_only_when_the_person_accepted_it_and_the_re
     async with live_sessionmaker() as db:
         change = await db.scalar(select(Artifact.content_json).where(Artifact.session_id == session_id, Artifact.type == "change_set"))
     assert change["status"] == "needs_you" and change["tests"]["exit_code"] == 1
+    told = ["a failing test may stay, that decides it" in p for p in sandbox.prompts]
+    assert told == [turn == "qa-tester" and i > 2 for i, turn in enumerate(sandbox.turns)]  # only the tester, once it applies
     assert "`pytest -q` ended with exit code 1" in change["open_issues"][0]
 
 
