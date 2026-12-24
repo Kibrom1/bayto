@@ -1215,11 +1215,11 @@ class ModeratorRunner:
             # Next to the task on purpose: the seats and the final write-up both work from this text.
             async with self._sessionmaker() as session:
                 answer = await session.scalar(
-                    select(Artifact.content_json).where(Artifact.session_id == uuid.UUID(row.follow_up["session_id"]),
+                    select(Artifact).where(Artifact.session_id == uuid.UUID(row.follow_up["session_id"]),
                                                         Artifact.type == "synthesis").limit(1))
-            if answer:
+            if answer and answer.content:
                 lines.append("The team already worked on this task and gave this answer:\n<earlier_answer>\n"
-                             f"{synthesis_text(answer)[:FOLLOW_UP_ANSWER_CHARS]}\n</earlier_answer>")
+                             f"{synthesis_text(answer.content)[:FOLLOW_UP_ANSWER_CHARS]}\n</earlier_answer>")
             lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
                          "about that question. Answer it directly. Do not go through the whole task again, and say so "
                          "if the question shows that the earlier answer was wrong.")
@@ -1706,12 +1706,14 @@ class ModeratorRunner:
             # A session that was continued with a higher budget has results from its first ending: these replace them.
             await session.execute(delete(Artifact).where(Artifact.session_id == self._session_id))
             session.add(Artifact(session_id=self._session_id, type="synthesis",
-                                  content_json=result.content_json, source_turn_ids=result.source_turn_ids))
+                                  content_json=result.content_json, content_text=json.dumps(result.content_json),
+                                  source_turn_ids=result.source_turn_ids))
             if self._pipeline:
                 await self._add_change_set(session, reason, all_turns_rows, result.content_json)
             if result.minority_report is not None:
                 session.add(Artifact(session_id=self._session_id, type="minority_report",
                                       content_json=result.minority_report,
+                                      content_text=json.dumps(result.minority_report),
                                       source_turn_ids=result.source_turn_ids))
 
             row.status = STATUS_FINISHED
