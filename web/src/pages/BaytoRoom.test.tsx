@@ -54,6 +54,25 @@ afterEach(() => {
 })
 
 describe('BaytoRoom', () => {
+  it('says so and stops asking when the session is deleted while the room is open', async () => {
+    const working = vi.mocked(fetch).getMockImplementation()!
+    vi.useFakeTimers()
+    try {
+      render(<MemoryRouter initialEntries={['/sessions/session-123']}><Routes><Route path="/sessions/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+      await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+      expect(screen.queryByText(/This session was deleted/)).toBeNull()
+      vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ detail: 'session not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100) })
+      expect(screen.getByText(/This session was deleted/)).toBeTruthy()
+      const asked = vi.mocked(fetch).mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(vi.mocked(fetch).mock.calls.length).toBe(asked)
+    } finally {
+      vi.useRealTimers()
+      vi.mocked(fetch).mockImplementation(working)
+    }
+  })
+
   it('renders the Bayto room shell with transcript, roster, moderator summary and usage meter', async () => {
     render(
       <MemoryRouter initialEntries={['/sessions/session-123']}>
@@ -230,6 +249,7 @@ describe('BaytoRoom', () => {
 
   it('explains a failed start in one plain line and keeps the raw output behind Technical details', async () => {
     expect(friendlyFailure('while creating the sandbox (sbx env create): SandboxProviderError: boom')).toMatch(/sandbox/)
+    expect(friendlyFailure('while creating the sandbox: SandboxCommandError: boom')).toMatch(/couldn't be created/)
     expect(friendlyFailure(null)).toMatch(/before it could start/)
     const body = JSON.stringify({ session: {
       id: 'session-123', task_id: 't', mode_id: 'debate', status: 'failed', started_at: null, ended_at: null,

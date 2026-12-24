@@ -56,7 +56,7 @@ const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) =
 export function friendlyFailure(reason?: string | null): string {
   if (!reason) return 'It stopped before it could start.'
   if (/claude login inside the sandbox does not work/i.test(reason)) return "The agents' Claude login inside the sandbox doesn't work. Details has the command to sign in again."
-  if (/sbx env create|SandboxProviderError/i.test(reason)) return "The sandbox for the agents couldn't be created."
+  if (/creating the sandbox|sbx env create|SandboxProviderError/i.test(reason)) return "The sandbox for the agents couldn't be created."
   if (/budget|cost cap/i.test(reason)) return 'It reached its budget.'
   if (/api[ _-]?key|unauthori[sz]ed|\b401\b|authentication/i.test(reason)) return 'The model provider rejected the API key.'
   const first = reason.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
@@ -95,7 +95,8 @@ export function BaytoRoom() {
   const { messages: allMessages, rollingSummary, live, connected } = useSessionEvents(sessionId || '', session?.status)
   const messages = useMemo(() => allMessages.filter(isConversational), [allMessages])
   const [error, setError] = useState<string | null>(null)
-  const [notFound, setNotFound] = useState(false)
+  const [goneId, setGoneId] = useState<string | null>(null) // the session the server said does not exist
+  const notFound = goneId !== null && goneId === sessionId
   const [taskTitle, setTaskTitle] = useState<string | null>(null)
   const [modeName, setModeName] = useState<string | null>(null)
   const [agents, setAgents] = useState<Record<string, AgentInfo>>({})
@@ -128,16 +129,17 @@ export function BaytoRoom() {
         setError(null)
       })
       .catch((err: unknown) => {
-        setNotFound(isNotFound(err))
+        if (isNotFound(err)) setGoneId(sessionId)
         setError(err instanceof Error ? err.message : String(err))
       })
   }, [sessionId])
 
   useEffect(() => {
+    if (notFound) return // deleted, perhaps in another tab: it will not come back
     loadSession()
     const t = setInterval(loadSession, 5000)
     return () => clearInterval(t)
-  }, [loadSession])
+  }, [loadSession, notFound])
 
   // Refresh counts and usage promptly when a turn finishes.
   useEffect(() => {
@@ -147,14 +149,14 @@ export function BaytoRoom() {
   // The synthesis is written when the session stops; keep checking until it shows up.
   const sessionStatus = session?.status
   useEffect(() => {
-    if (!sessionId || !sessionStatus) return
+    if (!sessionId || !sessionStatus || notFound) return
     if (![...FINISHED, 'stopping'].includes(sessionStatus)) return
     let cancelled = false
     const load = () => getSessionArtifacts(sessionId).then((a) => { if (!cancelled) setArtifacts(a) }).catch(() => {})
     load()
     const t = setInterval(load, 4000)
     return () => { cancelled = true; clearInterval(t) }
-  }, [sessionId, sessionStatus])
+  }, [sessionId, sessionStatus, notFound])
 
   // Names, stances, task title and mode are enrichments: the room works without them.
   useEffect(() => {
@@ -435,9 +437,12 @@ export function BaytoRoom() {
       {paused && (
         <div className="notice warn" role="status">Paused. If an agent asked you something, answer below, then press Resume.</div>
       )}
+      {notFound && (
+        <div className="notice warn" role="status">This session was deleted. What you see is the last copy this page loaded. <Link to="/">Back to tasks</Link></div>
+      )}
       {session.status === 'starting' && (
         <div className="notice" role="status">
-          Starting: {session.stage ?? 'waiting to launch'}{stageElapsed(session.stage_seconds)}. Creating a sandbox can take a few minutes.
+          Starting: {session.stage ?? 'waiting to launch'}{stageElapsed(session.stage_seconds)}. The first start on a computer can take a few minutes; later ones are quicker.
         </div>
       )}
       {notice && (

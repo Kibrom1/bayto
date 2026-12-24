@@ -278,7 +278,7 @@ async def launch_runner(
         mode_config = resolve_mode(mode_row.name)  # re-validated here; the eager POST /sessions
                                                     # check doesn't guarantee the file is unchanged
 
-        set_stage(session_id, "creating the sandbox (sbx env create)")
+        set_stage(session_id, "creating the sandbox")
         session_dir = (root or factory_root()) / str(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         repo_path = None
@@ -297,7 +297,7 @@ async def launch_runner(
             await asyncio.to_thread(prepare_branch, repo_path, workspace.get("base_branch") or "main",
                                     build_branch_name(session_id))
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
-            set_stage(session_id, "creating the sandbox (sbx env create)")
+            set_stage(session_id, "creating the sandbox")
         elif mode_config.floor_policy != "pipeline":
             repo_path = await asyncio.to_thread(discussion_repo, workspace)
 
