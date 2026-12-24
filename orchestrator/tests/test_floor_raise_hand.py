@@ -223,6 +223,16 @@ def test_one_grant_below_the_cap_is_still_eligible():
     assert decision == Grant(participant="leader", reason="new_point")
 
 
+def test_the_last_speaker_goes_on_only_if_nobody_else_wants_the_floor():
+    policy, view = RaiseHandFloorPolicy(), mk_view(grants_this_window={"lawyer": 1})
+    lawyer, cfo = hr("lawyer", Reason.NEW_POINT, 0.9), hr("cfo", Reason.NEW_POINT, 0.4)
+    assert policy.next(view, [lawyer, cfo]).participant == "cfo"
+    assert policy.next(view, [lawyer, hr("cfo", Reason.AGREE_PASS, 0.4)]).participant == "lawyer"
+    both = [hr("lawyer", Reason.ADDRESSED, 0.9), hr("cfo", Reason.ADDRESSED, 0.4)]
+    assert policy.next(view, both).participant == "cfo"  # asked everyone: the one who has not just spoken
+    assert policy.next(view, [both[0], cfo]).participant == "lawyer"  # asked the last speaker alone
+
+
 def test_everyone_eligible_capped_returns_none():
     raised = [hr("a", Reason.NEW_POINT, 0.9), hr("b", Reason.DISAGREE, 0.5)]
     view = mk_view(grants_this_window={"a": 2, "b": 2})

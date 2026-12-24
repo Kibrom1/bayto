@@ -105,8 +105,10 @@ class RaiseHandFloorPolicy:
 
     def _grant_under_cap(self, view: ConversationView, ranked: list[HandRaise]) -> Grant | None:
         """Walks `ranked` in priority order, skipping any participant at/over
-        max_consecutive_grants; returns None if everyone eligible is capped this round."""
-        for h in ranked:
+        max_consecutive_grants; returns None if everyone eligible is capped this round. Whoever spoke last comes after
+        everyone else who raised a hand: the scorer often finds them the most eager, and a second turn in a row is a
+        monologue."""
+        for h in sorted(ranked, key=lambda h: view.grants_this_window.get(h.participant, 0) > 0):
             if view.grants_this_window.get(h.participant, 0) < self._tuning.max_consecutive_grants:
                 return Grant(participant=h.participant, reason=h.reason.value)
         return None
