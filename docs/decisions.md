@@ -307,3 +307,6 @@ If the earlier branch is already part of the base branch, or gone, the new one s
 
 ## 2026-12-24: work that comes back unchanged stops a Build
 A developer who is sent back should change something. When the recorded calls of that turn show no edit, no command that could change a file and no passing test run, the tester would see the same code and fail it again, up to the limit of fix cycles. The Build now stops there and asks. A passing run counts as news, since a test can fail by chance; so does a note from the person. When nothing was recorded, the Build goes on as before.
+
+## 2026-12-24: choices left to the person are listed, and do not undo "ready to merge"
+A reviewer may approve and still leave a choice to the person. The write-up names those under `decisions`, and the result and the pull request draft list them as open issues. The status stays `ready_to_merge`: the tests passed and the reviewer approved, and `needs_you` would lose its meaning if any remark could set it. The list is written by a model, so an empty one does not prove that nothing is open.

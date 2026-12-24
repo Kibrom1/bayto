@@ -1842,6 +1842,7 @@ class ModeratorRunner:
                 build_change_set, workspace=task.workspace, session_id=self._session_id,
                 stop_reason=_STOP_REASON_VALUES.get(reason, reason), turns=turns,
                 summary=(synthesis or {}).get("summary") if isinstance(synthesis, dict) else None,
+                decisions=synthesis.get("decisions") if isinstance(synthesis, dict) else None,
                 guard_file=self._git_guard_file, tester_calls=tester_calls)
             if content is not None:
                 await session.execute(delete(Artifact).where(Artifact.session_id == self._session_id,

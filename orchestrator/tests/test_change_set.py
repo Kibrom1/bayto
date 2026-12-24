@@ -82,6 +82,18 @@ TURNS = [("build-architect", "plan\nVERDICT: planned"), ("build-developer", "don
          ("build-reviewer", "Reads well.\nVERDICT: approve")]
 
 
+def test_choices_left_to_the_person_are_open_issues_and_the_change_stays_ready(repo):
+    sid = uuid.uuid4()
+    commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")
+    def build(decisions):
+        return build_change_set(workspace=_ws(repo), session_id=sid, stop_reason="build_complete", turns=TURNS, decisions=decisions)
+    cs = build(["A long word is cut at 40 characters; the alternative is an empty slug. ", "", {"odd": 1}])
+    assert cs["status"] == "ready_to_merge"
+    assert cs["open_issues"] == cs["shared_issues"] == ["To decide: A long word is cut at 40 characters; the alternative is an empty slug."]
+    for odd in (None, [], "none", {"a": "b"}):
+        assert build(odd)["open_issues"] == []
+
+
 def test_complete_build_is_ready_to_merge_and_counts_fix_cycles(repo):
     sid = uuid.uuid4()
     commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")

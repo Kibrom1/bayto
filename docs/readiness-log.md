@@ -36,6 +36,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A Build said "ready to merge" with no open issues, while its summary mentioned a choice the reviewer had left to the person | medium | The write-up names such choices under `decisions`; they are listed as open issues ("To decide: …") and in the pull request draft | `test_choices_left_to_the_person_are_open_issues_and_the_change_stays_ready` | #287 |
 | 2026-12-24 | A result could say "attach the second quote", but a finished room had no way to add a document to a follow-up question | medium | **Wait for my documents** next to the follow-up box opens the new room paused | `opens the follow-up paused when the person has documents to add first` | #286 |
 | 2026-12-24 | A tester that failed the work and a developer with nothing to change passed the same code back and forth until the turns ran out (9 turns, $0.54) | medium | when a developer who was sent back changes nothing, the Build stops at once and asks the person | `test_a_developer_who_changes_nothing_after_a_failure_does_not_go_round_again` | #285 |
 | 2026-12-24 | The drafted pull request often had no summary, named the wrong branch, and carried notes meant only for the person | medium | the write-up always starts with a summary for the pull request, the team knows its branch, and private notes stay in the room | `test_a_pull_request_does_not_carry_notes_that_are_only_for_the_person` | #284 |
