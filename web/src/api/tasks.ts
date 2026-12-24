@@ -14,6 +14,7 @@ export interface Task {
   // Every session, archived ones too (last_session_id leaves those out).
   session_count?: number
   output_artifact_id: string | null
+  change_status?: 'ready_to_merge' | 'needs_you' | null
   // Build mode: the local repository the team may change. Null for discussion-only tasks.
   workspace?: Workspace | null
   // Opt-in meaning-based search of long attachments; sends document text to the embedding provider.

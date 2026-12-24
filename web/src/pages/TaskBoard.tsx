@@ -63,7 +63,7 @@ const BRANCH_ICON = (
     <path d="M4 5.1v5.8M12 7.6c0 2.4-3 2.4-7 3.6" />
   </svg>
 )
-const isChangeReady = (t: Task) => !!t.output_artifact_id && !!t.workspace
+const isChangeReady = (t: Task) => t.change_status === 'ready_to_merge'
 
 function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void, onHistory: (t: Task) => void, onEdit: (t: Task) => void) {
   const status = task.status ?? ''
@@ -348,9 +348,9 @@ export function TaskBoard() {
                 </div>
                 <div className="task-meta">
                   <span className="task-output">{task.output_type}</span>
-                  {task.output_artifact_id && (isChangeReady(task)
-                    ? <span className="chip change">{BRANCH_ICON}Change ready</span>
-                    : <span className="chip accent">Synthesis ready</span>)}
+                  {isChangeReady(task) ? <span className="chip change">{BRANCH_ICON}Change ready</span>
+                    : task.change_status ? <span className="chip warn">{BRANCH_ICON}Change needs a look</span>
+                      : task.output_artifact_id && <span className="chip accent">Synthesis ready</span>}
                 </div>
                 <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }), setHistory, setEditing)}</div>
               </li>

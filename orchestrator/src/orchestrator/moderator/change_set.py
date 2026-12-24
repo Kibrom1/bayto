@@ -75,10 +75,12 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
     developer_turns = sum(1 for role, _ in turns if role.endswith("developer"))
     complete = stop_reason == "build_complete"
     open_issues = []
+    shared = []  # the same issues as a pull request may show them: nothing that is only for the person at this computer
     if not complete:
         why = {"budget_exceeded": "its budget ran out", "user_stop": "it was stopped by hand"}.get(
             stop_reason, stop_reason.replace("_", " ").replace("-", " "))
         open_issues.append(f"The session ended early ({why}); review the branch before trusting it.")
+        shared.append("The work was stopped before it was finished.")
     tests = evidence_from_report(tester, workspace.get("test_command")) if tester is not None else None
     recorded = recorded_exit(tester_calls, workspace.get("test_command"))
     if recorded is not None:  # what really happened, over what the report says about it
@@ -86,18 +88,21 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
                  "command": workspace["test_command"], "exit_code": recorded}
     failing = bool(tests and tests["exit_code"])
     if failing:
-        open_issues.append(f"The tests did not pass: `{tests['command']}` ended with exit code {tests['exit_code']}."
-                           + (" The tester let that pass after your reply; read its report before you merge." if complete else ""))
+        shared.append(f"The tests did not pass: `{tests['command']}` ended with exit code {tests['exit_code']}.")
+        open_issues.append(shared[-1]
+                           + (" The tester let that pass because you had accepted it; read its report before you merge." if complete else ""))
     unproven = (not failing and complete and bool(workspace.get("test_command")) and tester is not None
                 and not evidence_ok(tester, tester_calls, workspace["test_command"]))
     if unproven:
-        open_issues.append(f"Nothing shows that `{workspace['test_command']}` passed. Run it yourself before you merge.")
+        shared.append(f"Nothing shows that `{workspace['test_command']}` passed.")
+        open_issues.append(shared[-1] + " Run it yourself before you merge.")
     if not changes["commits"]:
         open_issues.append("No commits landed on the branch.")
     edited, new = uncommitted_on(workspace["repo_path"], branch)
     if edited:
         open_issues.append(f"Edits were never committed, so they are not on the branch: {_some(edited)}. "
                            "What was tested may differ from what would be merged.")
+        shared.append("Some edits were not committed, so what was tested may differ from this branch.")
     if new:
         open_issues.append(f"New files that are not committed: {_some(new)}. Add them if the change needs them.")
     if guard_changes:
@@ -118,5 +123,6 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
         "status": "ready_to_merge" if complete and changes["commits"] and not guard_changes and not edited and not failing
         and not unproven else "needs_you",
         "open_issues": open_issues,
+        "shared_issues": shared,
         "summary": summary,
     }

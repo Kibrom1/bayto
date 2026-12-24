@@ -1120,6 +1120,7 @@ async def test_build_turn_prompt_carries_the_task_workspace_and_the_verdict_cont
     prompt = await runner._build_context(await runner._build_view())
 
     assert "build pipeline" in prompt and "discussion" not in prompt
+    assert f"on the branch bayto/build-{str(session_id)[:8]}" in prompt
     assert "base branch develop" in prompt and "Test command: pytest -q" in prompt
     assert "VERDICT: <word>" in prompt
 
@@ -1139,6 +1140,32 @@ async def test_a_build_asked_for_a_further_change_is_told_to_keep_the_earlier_wo
 
     assert "further change: Handle ß too." in prompt and "already has the earlier build's work" in prompt
     assert prompt.count("slug() drops accents") == 1  # in the task text, not again as an earlier synthesis
+
+
+@pytest.mark.parametrize("earlier_exit,reason", [(1, "build-complete"), (0, "needs_human")])
+async def test_a_failure_accepted_in_the_earlier_build_stays_accepted_for_a_change_to_it(tmp_path, live_sessionmaker, earlier_exit, reason):
+    """Every further change asked the person again about the same test that cannot run here."""
+    from orchestrator.floor import PipelineFloorPolicy
+
+    session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path, {
+        "architect": ["Plan.\nVERDICT: planned"], "developer": ["ok\nVERDICT: implemented"],
+        "qa-tester": [("only the stock test\nVERDICT: pass", 1), ("again\nVERDICT: pass", 1)], "reviewer": ["ok\nVERDICT: approve"]})
+    runner._policy = PipelineFloorPolicy(BUILD_ROUTE, require_evidence={"qa-tester.report.pass"})
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, session_id)
+        (await db.get(Task, row.task_id)).workspace = {"repo_path": "/x", "base_branch": "main", "test_command": "pytest -q"}
+        first = Session(task_id=row.task_id, mode_id=row.mode_id, status="finished", stop_reason="build_complete")
+        db.add(first)
+        await db.flush()
+        db.add(Artifact(session_id=first.id, type="change_set",
+                        content_json={"tests": {"command": "pytest -q", "exit_code": earlier_exit, "tail": "stock needs the office network"}}))
+        row.follow_up = {"question": "Handle ß too.", "session_id": str(first.id)}
+        await db.commit()
+
+    result = await _run_to_stop(runner)
+
+    assert result.reason == reason
+    assert ("stock needs the office network" in sandbox.prompts[2]) is bool(earlier_exit)
 
 
 async def test_build_pipeline_sends_a_bare_pass_back_and_tells_the_tester_why(tmp_path, live_sessionmaker):

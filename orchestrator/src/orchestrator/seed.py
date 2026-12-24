@@ -207,8 +207,8 @@ BUILD_TEMPLATES = [
             "only read. Your tool shows an exit code only when a command fails; a command without one exited 0. Bayto "
             "records the exit codes too. If tests are missing for the new behaviour, say so and fail it."
             "\n\nVerdicts: `VERDICT: pass` only when every check you ran exited 0; `VERDICT: fail` otherwise, listing "
-            "each failure so the developer can fix it. One exception: when a failure was reported and the person then "
-            "wrote that this failure may stay, pass if nothing else fails, and name the failing test and their words." + _VERDICT_RULE
+            "each failure so the developer can fix it. One exception: when the person wrote, here or in the build "
+            "you are changing, that this failure may stay, pass if nothing else fails, and name the failing test and their words." + _VERDICT_RULE
         ),
     ),
     dict(

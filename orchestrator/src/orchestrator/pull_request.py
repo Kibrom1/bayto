@@ -62,8 +62,9 @@ def draft(change_set: dict, task_title: str | None = None) -> dict:
     review = change_set.get("review")
     lines += ["", "## Review", ""]
     lines.append(f"The reviewer's verdict: {review.get('verdict') or 'none'}." if review else "No review was reported.")
-    if change_set.get("open_issues"):
-        lines += ["", "## Open issues", ""] + [f"- {i}" for i in change_set["open_issues"]]
+    issues = change_set.get("shared_issues", change_set.get("open_issues"))  # change sets from before the split have one list
+    if issues:
+        lines += ["", "## Open issues", ""] + [f"- {i}" for i in issues]
     lines += ["", "---", "Prepared by Bayto's agent team; opened by a person after reviewing the change set."]
     return {"title": title, "body": "\n".join(lines)[:BODY_MAX]}
 

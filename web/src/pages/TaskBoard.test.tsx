@@ -376,13 +376,17 @@ describe('TaskBoard wording and row actions', () => {
   it('shows a distinct "Change ready" chip and sorts it above plain results', async () => {
     await board([
       T({ id: '1', title: 'Plain result', status: 'finished', last_session_id: 's1', output_artifact_id: 'a1' }),
-      T({ id: '2', title: 'Code task', status: 'finished', last_session_id: 's2', output_artifact_id: 'a2', workspace: { repo_path: '/r', base_branch: 'main' } }),
+      T({ id: '2', title: 'Code task', status: 'finished', last_session_id: 's2', output_artifact_id: 'a2', change_status: 'ready_to_merge' }),
+      T({ id: '3', title: 'Failing', status: 'finished', last_session_id: 's3', output_artifact_id: 'a3', change_status: 'needs_you' }),
+      // A discussion about a repository is not a change.
+      T({ id: '4', title: 'Talk', status: 'finished', last_session_id: 's4', output_artifact_id: 'a4', workspace: { repo_path: '/r', base_branch: 'main' } }),
     ])
     const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
-    expect(titles).toEqual(['Code task', 'Plain result'])
+    expect(titles).toEqual(['Code task', 'Plain result', 'Failing', 'Talk'])
+    expect(screen.getByText('Change needs a look')).toHaveClass('warn')
     const change = screen.getByText('Change ready')
     expect(change).toHaveClass('change')
-    expect(screen.getByText('Synthesis ready')).not.toHaveClass('change')
+    expect(screen.getAllByText('Synthesis ready')).toHaveLength(2)
   })
 })
 
