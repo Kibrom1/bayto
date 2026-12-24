@@ -36,6 +36,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A discussion on a task with a workspace was given this project's repository, not the task's, so it reported the task's files as missing | medium | discussions mount the task's repository; seats outside Build lose every tool that edits or runs commands | `test_a_discussion_gets_the_tasks_repository_and_cannot_change_it`, `test_a_discussion_whose_repository_is_gone_says_so`, `test_discussion_prompt.py` | uncommitted |
 | 2026-12-23 | A new session of a task saw the team's messages, state and long-lived seats of earlier sessions (shared sandbox) | high | `begin_session` ends the old seats and moves their files to `~/.bayto-sessions` in the sandbox, once per session; Resume and restart change nothing | `test_sandbox_sessions.py` | #250 |
 | 2026-12-23 | A task's running sandbox was reused whatever team the next session asked for: old models and briefs, no seat for a new role, the wrong repository mounted (Continue as Build) | high | `sandbox.team` records what it was built from; a session it does not fit rebuilds it | `test_a_session_with_another_team_gets_the_sandbox_rebuilt`, `test_team_fits` | #250 |
 | 2026-12-23 | A turn that hangs had no time limit | medium | streamed turns stop after `BAYTO_TURN_TIMEOUT_SECONDS` (default 3600) and pause with the reason, without a retry | `test_turn_time_limit.py` | #250 |
@@ -61,7 +62,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Severity | Issue | Evidence | Suggested fix |
 |---|---|---|---|
-| medium | A discussion on a task with a workspace is given this project's repository, not the task's, so it can report the task's files as missing, and that carries into Continue as Build | Live 2026-12-24: the Build Architect called an earlier "no files found" note stale. In another live run it reported `blocked` after a Resume; that transcript was not kept, so the link is a guess | Mount the task's repository read-only for discussions, or tell the seats they cannot see it |
+| medium | Discussion seats send their argument to each other with `crew send` and give the room only a receipt, so the transcript, summary and synthesis miss the substance | Live 2026-12-24, debate: the whole turn was "Sent my assessment to PM: ..." | As for Build since 2026-11-05: on streamed turns, deny `crew`/`handoff` and say in the brief that the reply itself reaches everyone |
 
 ## Findings from research and design sessions
 
@@ -73,3 +74,5 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
   Ending a turn inside the sandbox was checked with a stand-in for `claude`; the one-hour limit has not been reached live.
 - 2026-12-24: every local sandbox shares one Claude login, stored by `sbx`. It is separate from the host's `claude` login and
   expires separately. `/login` in any one sandbox renews it for all, so a rebuilt sandbox does not need its own.
+- 2026-12-24, live run of the discussion repository change with real agents: both debaters named the bug's file and line, the
+  repository was left on `main` with no changes, and Continue as Build, Pause, Resume and delete passed again.

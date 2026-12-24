@@ -29,7 +29,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -43,9 +43,9 @@ from ..conversation import OrchestratorConversation
 from ..floor import PipelineFloorPolicy, RaiseHandFloorPolicy, RoundRobinFloorPolicy, StopRulesConfig
 from ..floor.scorer import HandRaiseScorer
 from ..mirror import MessageMirror
-from ..build_policy import build_seat_tools
+from ..build_policy import build_seat_tools, discussion_tools
 from ..git_guard import save_baseline
-from ..workspace import build_branch_name, prepare_branch
+from ..workspace import build_branch_name, discussion_repo, prepare_branch
 from ..models import Agent, Mode, Session, SessionAgent, Task, TaskAttachment
 from ..moderator import ModeratorRunner, Summarizer, Synthesizer
 from ..modes_registry import resolve_mode
@@ -252,6 +252,9 @@ async def launch_runner(
             guard_file = session_dir / "git-guard.json"
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
             set_stage(session_id, "creating the sandbox (sbx env create)")
+        elif mode_config.floor_policy != "pipeline":
+            repo_path = await asyncio.to_thread(discussion_repo, workspace)
+            seats = [replace(s, tools=discussion_tools(s.tools)) for s in seats]
         sandbox = await sandbox_provider.create(
             task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
         set_stage(session_id, "checking the claude login inside the sandbox")

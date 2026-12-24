@@ -135,6 +135,16 @@ def command_rules(command: str | None, extra: list[str] | None = None) -> list[s
     return rules
 
 
+_CHANGES_THINGS = ("Bash", "Write", "Edit", "MultiEdit", "NotebookEdit")
+
+
+def discussion_tools(tools: tuple[str, ...]) -> tuple[str, ...]:
+    """The tools a seat keeps in a discussion: nothing that edits files or runs commands. A discussion reads the task's
+    repository on whatever branch the person has checked out, with no build branch and no git guard, so a Build role
+    seated in one must not bring its editing tools along."""
+    return tuple(t for t in tools if t.split("(", 1)[0].strip() not in _CHANGES_THINGS)
+
+
 def build_seat_tools(role: str, base_tools: tuple[str, ...] | list[str],
                      workspace: dict | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(allowed tools, denied tools) for a seat. Non-Build roles are returned unchanged."""
