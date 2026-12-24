@@ -10,7 +10,8 @@ from orchestrator.api.deps import get_write_up_seams
 from orchestrator.api.runtime import launch_runner
 from orchestrator.app import app
 from orchestrator.floor import RoundRobinFloorPolicy, StopRulesConfig
-from orchestrator.models import Artifact, Message as MessageRow, Session, SessionAgent, Turn
+from orchestrator.models import Agent, Artifact, Message as MessageRow, Session, SessionAgent, Turn
+from orchestrator.modes_registry import DEFAULT_MODES_DIR
 from orchestrator.moderator import FakeSummarizer, FakeSynthesizer, SummaryResult, SynthesisResult
 from orchestrator.sandbox.turns import TurnResult
 
@@ -144,9 +145,9 @@ async def test_a_failed_write_up_pauses_and_resume_writes_it(tmp_path, live_sess
 
 # ---- launch and restart
 
-async def _launch(sm, session_id):
+async def _launch(sm, session_id, provider=None):
     running, runtimes = {}, {}
-    await launch_runner(session_id, sessionmaker=sm, sandbox_provider=FakeSandboxProvider(),
+    await launch_runner(session_id, sessionmaker=sm, sandbox_provider=provider or FakeSandboxProvider(),
                         summarizer=FakeSummarizer(_many_summaries()),
                         synthesizer=FakeSynthesizer(SynthesisResult(content_json={"ok": True}, source_turn_ids=[])),
                         scorer_factory=lambda: None, running_sessions=running, session_runtimes=runtimes)
@@ -160,8 +161,8 @@ async def _end(running, runtimes):
         await asyncio.gather(rt.runner_task, rt.mirror_task, return_exceptions=True)
 
 
-async def _new(client, sm, status, **fields):
-    task_id, mode_id, agent_ids = await _seed(sm)
+async def _new(client, sm, status, *, mode_name="round-robin-test", **fields):
+    task_id, mode_id, agent_ids = await _seed(sm, mode_name=mode_name)
     created = await client.post("/sessions", json={
         "task_id": str(task_id), "mode_id": str(mode_id),
         "roster": [{"agent_id": str(a), "seat_order": i} for i, a in enumerate(agent_ids)]})
@@ -262,3 +263,63 @@ async def test_a_second_runner_does_not_write_the_summary_again(tmp_path, live_s
     assert (await runner.run_once()).stopped
     async with live_sessionmaker() as db:
         assert await db.scalar(select(Artifact.id).where(Artifact.session_id == session_id)) is None
+
+
+async def _add_agent_mid_session(client, sm, monkeypatch, *, broken=False):
+    """Starts a session whose sandbox, like the real one, can only run seats it was built with; adds `c` to it."""
+    class Provider(FakeSandboxProvider):
+        supports_streaming = True
+
+        def __init__(self):
+            super().__init__()
+            self.seated, self.builds, self.turns, self.gate = set(), [], [], asyncio.Event()
+
+        async def create(self, task_id, *, name, seats=None, workspace=None):
+            if broken and self.builds:
+                raise RuntimeError("sbx is out of disk")
+            self.seated = {s.role for s in seats}
+            self.builds.append(sorted(self.seated))
+            return await super().create(task_id, name=name, seats=seats, workspace=workspace)
+
+        async def run_turn(self, sandbox, role, prompt, *, env=None, model=None):
+            self.turns.append(role)
+            await self.gate.wait()
+            yield TurnResult(text=f"{role} says", tokens_in=1, tokens_out=1, cost=0.0, session_id="s",
+                             is_error=role not in self.seated)
+
+    # The shipped mode: its roster is open, while the test mode allows only a and b.
+    monkeypatch.setenv("BAYTO_MODES_DIR", str(DEFAULT_MODES_DIR))
+    provider = Provider()
+    sid = await _new(client, sm, "starting", mode_name="debate")
+    running, runtimes = await _launch(sm, sid, provider)
+    async with sm() as db:
+        agent = Agent(kind="native", name="c", role="c")
+        db.add(agent)
+        await db.commit()
+        agent_id = agent.id
+    assert (await client.post(f"/sessions/{sid}/participants", json={"agent_id": str(agent_id)})).status_code == 201
+    provider.gate.set()
+    return sid, provider, running, runtimes
+
+
+async def test_an_agent_added_while_running_gets_a_seat_and_speaks(client, live_sessionmaker, monkeypatch):
+    sid, provider, running, runtimes = await _add_agent_mid_session(client, live_sessionmaker, monkeypatch)
+    try:
+        for _ in range(200):
+            async with live_sessionmaker() as db:
+                said = (await db.execute(select(Turn.content).where(Turn.session_id == sid))).scalars().all()
+            if "c says" in said:
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        await _end(running, runtimes)
+    assert "c says" in said and provider.builds == [["a", "b"], ["a", "b", "c"]]
+
+
+async def test_a_seat_that_cannot_be_added_pauses_with_the_reason(client, live_sessionmaker, monkeypatch):
+    sid, provider, running, runtimes = await _add_agent_mid_session(client, live_sessionmaker, monkeypatch, broken=True)
+    try:
+        await _wait_for_status(live_sessionmaker, sid, "needs_human", timeout=15)
+    finally:
+        await _end(running, runtimes)
+    assert "c" not in provider.turns

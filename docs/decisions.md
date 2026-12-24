@@ -239,3 +239,6 @@ Found by reading those paths; every case has a test that failed before.
 - **A failed synthesis pauses the session** instead of failing it, which lost a Build's change set. Resume (or End again) retries only the write-up. A failed rolling summary is logged and caught up on the next turn.
 - **A resumed turn carries the human's notes**, including those written during the pause, and a seat that was muted or removed no longer gets its unanswered turn back, so removing a seat that cannot run gets the session moving.
 - **A round is counted per lap**, not by seat 0 speaking: with that seat muted, `max_rounds` never ended the session. Muting everyone pauses with a reason instead of crashing.
+
+## 2026-12-24: an agent added while a session runs gets its seat before its turn
+The room says an added agent joins from its next turn, but the sandbox only has the seats it was built with, so that turn failed and the session paused. The runner now asks for the seat before each turn (`seat_sandbox`), and an unknown one gets the sandbox rebuilt with the current roster. Between turns nothing runs in it and the repository is on the host, so nothing is lost; live it took about 20 s including the login check. If the rebuild fails, the session pauses with the reason.
