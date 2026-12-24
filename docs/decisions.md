@@ -288,3 +288,6 @@ Every turn is a new `claude` process, and only an identical beginning of the inp
 
 ## 2026-12-24: a session can open paused, for documents
 Context is still added only from inside a session, never at setup. `POST /sessions/{id}/start {"paused": true}` opens the session as `needs_human` without a sandbox or a runner, which is a state that already accepts documents and notes; Resume launches it as usual. `started_at` stays empty until then, and that is how the room knows to say Start and not Resume. The task board shows such a session before older finished ones, because it waits for the person.
+
+## 2026-12-24: Office files are read with the standard library
+`office_text.py` reads `.docx`, `.xlsx` and `.pptx` (and the macro variants, whose macros are never looked at) from their zipped XML. No new dependency: only text is needed, and an untrusted file calls for our own limits anyway. A document type declaration is refused, at most 40 MB of XML is unpacked, and reading stops when the text is longer than what is kept. Excel dates are converted, because the file stores them as day numbers. Three things are left out, and the text says so for the first two: hidden sheets, speaker notes, and headers and footers. Hidden sheets are named and not read, since the person may not know that they are there.

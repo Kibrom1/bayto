@@ -27,7 +27,9 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-MAX_FILE_BYTES = 5 * 1024 * 1024
+from .office_text import EXTENSIONS as OFFICE_EXTENSIONS, OfficeError, office_text
+
+MAX_FILE_BYTES = 20 * 1024 * 1024   # Office files and PDFs with pictures are often over 5 MB; the text is capped below
 MAX_STORED_CHARS = 100_000          # what is kept per attachment
 MAX_URL_BYTES = 2 * 1024 * 1024
 MAX_PDF_PAGES = 200
@@ -90,9 +92,27 @@ def _cap(text: str) -> tuple[str, bool]:
 
 
 def _decode(data: bytes) -> str:
-    if b"\x00" in data[:4096]:
-        raise ContextError("that looks like a binary file; attach text, Markdown or a PDF")
-    return data.decode("utf-8", errors="replace")
+    if b"\x00" in data[:4096] and data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+        raise ContextError("that looks like a binary file; attach text, Markdown, a PDF or an Office file")
+    return decode_text(data)
+
+
+def decode_text(data: bytes, charset: str | None = None) -> str:
+    """Text in whatever encoding it was saved. Excel's "Unicode text" is UTF-16, and older Windows programs write
+    Windows-1252: read as UTF-8, that turned every accented letter into a question mark for the agents."""
+    for mark, encoding in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if data.startswith(mark):
+            return data.decode(encoding, errors="replace")
+    for encoding in ("utf-8", charset):  # servers often declare Latin-1 for pages that are UTF-8
+        try:
+            return data.decode(encoding or "utf-8")
+        except (LookupError, UnicodeDecodeError):
+            pass
+    text = data.decode("utf-8", errors="replace")
+    bad = text.count("\ufffd")
+    if sum(ch > "\x7f" for ch in text) > 2 * bad:  # UTF-8 with a damaged or cut-off character
+        return text
+    return data.decode("cp1252", errors="replace")
 
 
 def pdf_text(data: bytes) -> str:
@@ -128,10 +148,17 @@ def extract_file(name: str, data: bytes) -> tuple[str, str, bool]:
     ext = Path(base).suffix.lower()
     if ext == ".pdf" or data[:5] == b"%PDF-":
         text = pdf_text(data)
+    elif ext in OFFICE_EXTENSIONS:
+        try:
+            text = office_text(ext, data, MAX_STORED_CHARS)
+        except OfficeError as exc:
+            raise ContextError(str(exc)) from exc
     elif ext in TEXT_EXTENSIONS or ext == "":
         text = _decode(data)
+    elif ext in (".doc", ".xls", ".ppt"):
+        raise ContextError(f"{ext} is the old Office format; save it as {ext}x or PDF and attach that")
     else:
-        raise ContextError(f"{ext} files are not supported; attach text, Markdown, code or a PDF")
+        raise ContextError(f"{ext} files are not supported; attach text, Markdown, code, a PDF, or a Word, Excel or PowerPoint file")
     if not text.strip():
         raise ContextError("that file has no text")
     text, truncated = _cap(text)
@@ -196,7 +223,7 @@ def extract_folder(raw_path: str) -> tuple[str, str, bool]:
             continue
         if b"\x00" in data[:4096]:
             continue
-        body = data.decode("utf-8", errors="replace")
+        body = decode_text(data)
         if has_secret(body):
             withheld.append(str(f.relative_to(root)))
             continue
@@ -312,6 +339,7 @@ async def fetch_url(url: str, *, transport: httpx.AsyncBaseTransport | None = No
                     if resp.status_code >= 400:
                         raise ContextError(f"that address answered with an error ({resp.status_code})")
                     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                    charset = resp.charset_encoding
                     body = bytearray()
                     async for chunk in resp.aiter_bytes():
                         body.extend(chunk)
@@ -323,9 +351,9 @@ async def fetch_url(url: str, *, transport: httpx.AsyncBaseTransport | None = No
         if ctype == "application/pdf" or data[:5] == b"%PDF-":
             text, title = pdf_text(data), ""
         elif ctype in ("text/html", "application/xhtml+xml"):
-            title, text = html_to_text(data.decode("utf-8", errors="replace"))
+            title, text = html_to_text(decode_text(data, charset))
         elif ctype.startswith("text/") or ctype in ("application/json", "application/xml", "application/yaml"):
-            title, text = "", _decode(data)
+            title, text = "", decode_text(data, charset) if charset else _decode(data)
         else:
             raise ContextError(f"that address returns {ctype or 'an unknown type'}, which can't be read as text")
         if not text.strip():
