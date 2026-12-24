@@ -76,3 +76,21 @@ def test_session_stop_sends_a_body_and_skips_the_write_up(monkeypatch):
     bc.do_action({"action": "session", "id": sid, "op": "pause"})
     assert calls[0] == ("POST", f"/sessions/{sid}/stop", {"synthesize": False})
     assert calls[1] == ("POST", f"/sessions/{sid}/pause", None)
+
+
+def test_a_service_started_elsewhere_counts_as_running_and_is_not_started_twice(monkeypatch):
+    proc = bc.Proc("orchestrator", ["definitely-not-a-program"], ".", port=8000)
+    monkeypatch.setattr(bc, "port_open", lambda port, host="127.0.0.1": port == 8000)
+    assert proc.status() == "running"
+    assert "already running" in proc.start() and proc.p is None
+    assert "started outside this panel" in proc.stop()
+    monkeypatch.setattr(bc, "port_open", lambda port, host="127.0.0.1": False)
+    assert proc.status() == "stopped" and proc.stop() == "not running"
+
+
+def test_the_panel_opens_without_looking_up_the_computers_name(monkeypatch):
+    """The lookup can take half a minute on a Mac, during which the port is taken but does not answer."""
+    def lookup(*a):
+        raise AssertionError("looked up the computer's name")
+    monkeypatch.setattr(bc.socket, "getfqdn", lookup)
+    bc.Server(("127.0.0.1", 0), bc.H).server_close()

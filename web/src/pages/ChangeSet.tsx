@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ArtifactOut } from '../api/sessions'
+import { Markdown } from '../components/Markdown'
 import { PullRequestPanel } from '../components/PullRequestPanel'
 import './ChangeSet.css'
 
@@ -97,7 +98,7 @@ export function ChangeSet({ artifacts, sessionId }: { artifacts: ArtifactOut[]; 
               <span className={`chip ${testsPassed ? 'ok' : 'bad'}`}>exit {cs.tests.exit_code ?? '?'}</span>{' '}
               {cs.tests.command ? <code>{cs.tests.command}</code> : <em>command not shown</em>}
             </p>
-            <pre className="cs-pre" tabIndex={0}>{cs.tests.tail}</pre>
+            <div className="cs-pre" tabIndex={0} role="region" aria-label="Test report"><Markdown text={cs.tests.tail} /></div>
           </>
         ) : (
           <p className="cs-sub">The tester did not report a test run.</p>
@@ -111,7 +112,7 @@ export function ChangeSet({ artifacts, sessionId }: { artifacts: ArtifactOut[]; 
             <p className="cs-line">
               <span className={`chip ${cs.review.verdict === 'approve' ? 'ok' : 'warn'}`}>{cs.review.verdict ?? 'no verdict'}</span>
             </p>
-            <p className="syn-text">{cs.review.notes}</p>
+            <div className="syn-text"><Markdown text={cs.review.notes} /></div>
           </>
         ) : (
           <p className="cs-sub">The reviewer did not report.</p>

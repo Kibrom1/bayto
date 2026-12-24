@@ -1,7 +1,8 @@
 import type { ArtifactOut } from '../api/sessions'
 import { Markdown } from '../components/Markdown'
 
-const label = (key: string) => key.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+// "next_steps" is a field name and reads "Next steps"; a key like "test_prices.py" is a name of its own and stays as it is.
+const label = (key: string) => (/^[a-z0-9]+([_-][a-z0-9]+)*$/i.test(key) ? key.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : key)
 
 // The database does not keep the writer's order of fields, so put the answer first (api/export.py does the same).
 const ANSWER_FIRST = ['verdict', 'decision', 'recommendation', 'answer']

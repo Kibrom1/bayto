@@ -4,7 +4,6 @@
 .roster-head h2 { margin: 0; }
 .roster-item { position: relative; }
 .roster-part { white-space: nowrap; }
-.roster-part + .roster-part { margin-left: 0.25rem; }
 .room-rail:focus-visible { outline-offset: -3px; }
 .room-rail .btn.sm { min-height: 1.75rem; }
 .roster-text { min-width: 0; flex: 1; }

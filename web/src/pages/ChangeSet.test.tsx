@@ -74,6 +74,15 @@ describe('stop reason', () => {
     expect(note).toHaveTextContent('git switch main')
   })
 
+  it('shows the test report and the review as formatted text, not raw Markdown', () => {
+    render(<ChangeSet artifacts={[art({
+      tests: { command: 'pytest', exit_code: 0, tail: '**What I ran**\n- `pytest` exited 0' },
+      review: { verdict: 'approve', notes: 'Fine.\n\n- **Risk:** none' },
+    })]} />)
+    expect(screen.getByText('What I ran').tagName).toBe('STRONG')
+    expect(screen.getByText('Risk:').tagName).toBe('STRONG')
+  })
+
   it('puts Open pull request in the card header and folds the switch-back note into details', () => {
     render(<ChangeSet artifacts={[art()]} sessionId="s1" />)
     const header = screen.getByRole('banner', { hidden: true }) ?? null

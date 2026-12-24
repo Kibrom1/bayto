@@ -14,8 +14,9 @@ import json
 import os
 import re
 import shutil
-import socket
 import signal
+import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -39,11 +40,12 @@ OBS_VOLUME = "bayto-jaeger-data"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 
+# The same defaults as scripts/bayto-up.sh, so it does not matter which one started Bayto.
 CONFIG = {
     "streaming": True,
-    "summary_model": os.environ.get("BAYTO_SUMMARY_MODEL", "claude-haiku-4-5"),
-    "synthesis_model": os.environ.get("BAYTO_SYNTHESIS_MODEL", "claude-sonnet-4-5"),
-    "hand_raise_model": os.environ.get("BAYTO_HAND_RAISE_MODEL", "claude-haiku-4-5"),
+    "summary_model": os.environ.get("BAYTO_SUMMARY_MODEL", "claude-sonnet-5-5"),
+    "synthesis_model": os.environ.get("BAYTO_SYNTHESIS_MODEL", "claude-sonnet-5-5"),
+    "hand_raise_model": os.environ.get("BAYTO_HAND_RAISE_MODEL", "claude-sonnet-5-5"),
     "api_key": os.environ.get("ANTHROPIC_API_KEY", ""),
     # "subscription": moderator calls run through `claude -p` with your login (no key needed); "api": use the key.
     "llm_backend": "api" if os.environ.get("ANTHROPIC_API_KEY") else "subscription",
@@ -53,7 +55,8 @@ CONFIG = {
 class Proc:
     """A child process in its own process group, with a rolling log."""
 
-    def __init__(self, name, argv, cwd, env_fn=None, pre=None):
+    def __init__(self, name, argv, cwd, env_fn=None, pre=None, port=None):
+        self.port = port
         self.name, self.argv, self.cwd, self.env_fn, self.pre = name, argv, cwd, env_fn, pre
         self.p: subprocess.Popen | None = None
         self.log = collections.deque(maxlen=3000)
@@ -62,9 +65,15 @@ class Proc:
     def running(self):
         return self.launching or (self.p is not None and self.p.poll() is None)
 
+    def outside(self):
+        """Something this panel did not start (for example scripts/bayto-up.sh) already serves the port."""
+        return self.port is not None and not self.running() and (port_open(self.port) or port_open(self.port, "::1"))
+
     def start(self):
         if self.running():
             return "already running"
+        if self.outside():
+            return f"already running on port {self.port}, started outside this panel"
         if shutil.which(self.argv[0]) is None:
             return f"{self.argv[0]} not found on PATH"
         env = dict(os.environ)
@@ -102,6 +111,8 @@ class Proc:
         self.log.append(f"--- exited with code {p.wait()}")
 
     def stop(self):
+        if self.outside():
+            return "started outside this panel, so it cannot be stopped here: press Ctrl+C in the terminal that runs it"
         if not self.running():
             return "not running"
         if self.p is None or self.p.poll() is not None:
@@ -116,7 +127,7 @@ class Proc:
         return "killed"
 
     def status(self):
-        return "running" if self.running() else "stopped"
+        return "running" if self.running() or self.outside() else "stopped"
 
 
 def run(argv, timeout=60):
@@ -169,18 +180,18 @@ ORCH_PROC = Proc("orchestrator", ["uv", "run", "--all-extras", "uvicorn", "orche
                  # Same as scripts/bayto-up.sh: bring the database schema up to date (and seed) before every start, so a
                  # new release's migrations never leave the API answering 500. Needs Postgres to be running first.
                  pre=["sh", "-c", "uv sync --all-extras && uv run --all-extras alembic upgrade head"
-                                  " && uv run --all-extras python -m orchestrator.seed"])
+                                  " && uv run --all-extras python -m orchestrator.seed"], port=8000)
 # Before every start, check that Vite can actually be loaded. If node_modules is missing, half-synced (iCloud turns files
 # in ~/Desktop into placeholders that cannot be read) or BAYTO_REINSTALL_WEB=1 is set, delete it and `npm install`.
 WEB_PROC = Proc("web", ["npm", "run", "dev"], str(ROOT / "web"),
                 pre=["sh", "-c",
                      'if [ -n "$BAYTO_REINSTALL_WEB" ] || ! node -e "require(\'vite/package.json\')" >/dev/null 2>&1; then '
-                     'echo "reinstalling web dependencies"; rm -rf node_modules && npm install; fi'])
+                     'echo "reinstalling web dependencies"; rm -rf node_modules && npm install; fi'], port=5173)
 
 
-def port_open(port=5432):
+def port_open(port, host="127.0.0.1"):
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+        with socket.create_connection((host, port), timeout=1):
             return True
     except OSError:
         return False
@@ -309,15 +320,6 @@ def wait_until(check, timeout, every=1.0):
             return True
         time.sleep(every)
     return check()
-
-
-def port_open(port, host="127.0.0.1"):
-    import socket
-    try:
-        with socket.create_connection((host, port), timeout=1):
-            return True
-    except OSError:
-        return False
 
 
 def start_all(waiter=wait_until):
@@ -469,13 +471,23 @@ class H(BaseHTTPRequestHandler):
         self._send(404, "not found", "text/plain")
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer.server_bind also looks up this computer's name, which can take half a minute on a Mac. Until it is
+        # done the port is taken but does not answer, so the Services page just hangs. Nothing here uses the name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     if in_icloud(ROOT):
         print("WARNING: this repository is in a folder iCloud syncs (Desktop or Documents). iCloud can replace files with\n"
               "         placeholders that cannot be read, which breaks git, .venv and node_modules. Move it, for example:\n"
               f"         mv '{ROOT}' ~/dev/bayto\n"
               "         The Python environment is already kept in ~/.venvs/bayto-orchestrator.")
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    srv = Server(("127.0.0.1", PORT), H)
     print(WEB_PROC.start() and "web dev server: " + WEB_PROC.status())
     print(f"Bayto control on http://127.0.0.1:{PORT}  (Ctrl+C stops this panel and the services it started)")
     try:

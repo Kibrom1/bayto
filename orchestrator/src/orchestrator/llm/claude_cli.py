@@ -29,6 +29,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+# `claude` tells the model about the folder it runs in. A write-up once took that for the team's repository and warned
+# that the reported commit might not exist, because "the working directory is not a git repository".
+_OWN_FOLDER_NOTE = (
+    "You run in your own empty folder with no tools. Your working directory, its git status and your platform say "
+    "nothing about the team's repository or its work: never mention them and never draw a conclusion from them."
+)
+
+
 class ClaudeCliError(RuntimeError):
     """The `claude` CLI failed, timed out, or returned something that is not the requested JSON.
     `limit` is set when the CLI said the account is out of usage or credit (see limits.py)."""
@@ -239,7 +247,7 @@ class ClaudeCliClient:
                                  "(or set BAYTO_CLAUDE_BIN)")
         env = {k: v for k, v in child_env(extra_env).items() if k != "ANTHROPIC_API_KEY"}
         argv = [self._binary, "-p", prompt, "--model", model, "--output-format", "json",
-                "--append-system-prompt", system, "--max-turns", "1", "--tools", ""]
+                "--append-system-prompt", f"{system}\n\n{_OWN_FOLDER_NOTE}", "--max-turns", "1", "--tools", ""]
         # Run from an empty directory so no project CLAUDE.md or settings leak into the moderator.
         with tempfile.TemporaryDirectory(prefix="bayto-mod-") as cwd:
             proc = await asyncio.create_subprocess_exec(

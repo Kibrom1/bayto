@@ -199,7 +199,7 @@ async def test_moderator_falls_back_to_ollama_when_claude_is_out_of_credit(tmp_p
     reset_claude_block()
     log = tmp_path / "calls.txt"
     ok = _envelope('{"x": 1}')
-    binary = _fake_claude(tmp_path, f'''if [ -n "$ANTHROPIC_BASE_URL" ]; then echo "local $ANTHROPIC_BASE_URL $*" >> {log}; printf '%s' '{ok}'; \
+    binary = _fake_claude(tmp_path, f'''if [ -n "$ANTHROPIC_BASE_URL" ]; then echo "local $ANTHROPIC_BASE_URL $3 $4" >> {log}; printf '%s' '{ok}'; \
 else echo claude >> {log}; echo "You've hit your weekly limit" >&2; exit 1; fi
 ''')
     monkeypatch.setenv("BAYTO_MODERATOR_LOCAL_FALLBACK", "1")
@@ -246,3 +246,13 @@ def test_a_direct_api_reply_adds_its_tokens():
         spend.add_response(SimpleNamespace(usage=usage))
         spend.add_response(SimpleNamespace())
     assert (spent.tokens_in, spent.tokens_out, spent.cost) == (15, 3, 0.0)
+
+
+async def test_the_moderator_is_told_its_own_folder_is_not_the_teams_repository(tmp_path):
+    """Live, a write-up doubted a real commit because `claude` told it the working directory was not a git repository."""
+    argv_log, out = tmp_path / "argv", tmp_path / "o.json"
+    out.write_text(_envelope('{"x": 1}'))
+    client = ClaudeCliClient(binary=_fake_claude(tmp_path, f'printf "%s\\n" "$@" > {argv_log}\ncat {out}\n'))
+    await client.run(model="m", system="Write it up.", prompt="p")
+    argv = argv_log.read_text()
+    assert "Write it up." in argv and "nothing about the team's repository" in argv
