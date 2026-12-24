@@ -174,6 +174,8 @@ def test_edits_that_were_tested_but_never_committed_are_not_ready_to_merge(repo)
     commit_on(repo, build_branch_name(sid), "b.py", "b\n", "add b")
     git(repo, "switch", "-q", build_branch_name(sid))
     assert _build(repo, sid)["status"] == "ready_to_merge"
+    (repo / "__pycache__").mkdir(); (repo / "__pycache__" / "b.pyc").write_text("x")  # left by the test run itself
+    assert _build(repo, sid)["open_issues"] == []
     (repo / "new.py").write_text("n\n")  # may be a forgotten `git add`, may be a cache file: said, not blocking
     cs = _build(repo, sid)
     assert cs["status"] == "ready_to_merge" and "new.py" in " ".join(cs["open_issues"])

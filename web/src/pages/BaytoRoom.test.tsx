@@ -227,7 +227,10 @@ describe('BaytoRoom', () => {
   })
 
   it('shows a successful Build ending as success, and a budget stop as a caution', () => {
-    expect(endedBanner('build_complete')).toEqual({ text: 'The build finished: tests passed and the reviewer approved.', tone: 'ok' })
+    expect(endedBanner('build_complete', 'ready_to_merge')).toEqual({ text: 'The build finished: tests passed and the reviewer approved.', tone: 'ok' })
+    const accepted = endedBanner('build_complete', 'needs_you') // a failing test the person accepted
+    expect(accepted?.tone).toBe('warn')
+    expect(accepted?.text).not.toMatch(/tests passed/)
     expect(endedBanner('budget_exceeded')?.tone).toBe('warn')
     expect(endedBanner('max_rounds')?.tone).toBe('')
     expect(endedBanner('user_stop')?.tone).toBe('')
@@ -499,9 +502,9 @@ describe('UX round 2 follow-ups', () => {
   }
 
   it('UX-08: a Build ending is success even when the reason is spelled with a space', () => {
-    expect(endedBanner('build complete')?.tone).toBe('ok')
+    expect(endedBanner('build complete', 'ready_to_merge')?.tone).toBe('ok')
     expect(endedBanner('Build-Complete')?.text).toMatch(/build finished/i)
-    expect(stopReasonText('build complete')).toMatch(/tests passed/)
+    expect(stopReasonText('build complete')).toMatch(/reviewer approved/)
   })
 
   it('UX-19: the tab title is the task title', async () => {

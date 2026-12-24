@@ -111,6 +111,10 @@ def collect_branch_changes(repo_path: str, base_branch: str, branch: str, *, max
             "diff_stat": stat.stdout.strip()}
 
 
+# What running tests leaves behind in a repository that does not ignore it. Never part of a change.
+_LEFTOVERS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", ".coverage", ".DS_Store"})
+
+
 def uncommitted_on(repo_path: str, branch: str) -> tuple[list[str], list[str]]:
     """(changed tracked files, new files) not committed in the working tree, while `branch` is the one checked out.
     On any other branch the edits are not the team's, so nothing is reported."""
@@ -121,7 +125,8 @@ def uncommitted_on(repo_path: str, branch: str) -> tuple[list[str], list[str]]:
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return [], []
     items = [i for i in out.stdout.split("\0") if i] if out.returncode == 0 else []
-    return [i[3:] for i in items if i[:2] != "??"], [i[3:] for i in items if i[:2] == "??"]
+    new = [i[3:] for i in items if i[:2] == "??"]
+    return [i[3:] for i in items if i[:2] != "??"], [p for p in new if not _LEFTOVERS.intersection(p.split("/"))]
 
 
 class WorkspaceError(RuntimeError):

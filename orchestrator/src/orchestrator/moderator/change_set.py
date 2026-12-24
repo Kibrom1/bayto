@@ -52,7 +52,7 @@ def review_from_report(text: str) -> dict:
 
 
 def _some(paths: list[str], limit: int = 5) -> str:
-    return ", ".join(paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
+    return ", ".join(f"`{p}`" for p in paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
 
 
 def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: list[tuple[str, str]],
