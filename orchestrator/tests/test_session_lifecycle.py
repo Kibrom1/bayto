@@ -384,7 +384,7 @@ async def test_the_moderators_own_calls_count_towards_the_dollar_cap(tmp_path, l
     """Seats here cost nothing, so only the summaries can reach the cap."""
     session_id, _, runner, sandbox = await _runner(live_sessionmaker, tmp_path, summarizer=_PaidSummarizer())
     async with live_sessionmaker() as db:
-        (await db.get(Session, session_id)).budget = {"max_cost": 0.70}
+        (await db.get(Session, session_id)).budget = {"max_cost": 1.0}
         await db.commit()
     for _ in range(8):
         if (await runner.run_once()).stopped:
@@ -393,7 +393,8 @@ async def test_the_moderators_own_calls_count_towards_the_dollar_cap(tmp_path, l
         row = await db.get(Session, session_id)
     assert (row.status, row.stop_reason) == ("finished", "budget_exceeded")
     usage = await session_usage(live_sessionmaker, session_id)
-    assert usage.cost >= 0.60 and usage.tokens_in >= 200 and len(sandbox.turns) < 8
+    # $0.30 a summary: after two, a third turn and the write-up no longer fit in $1.
+    assert usage.cost == pytest.approx(0.60) and usage.tokens_in >= 200 and len(sandbox.turns) < 8
 
 
 async def test_the_write_up_is_told_which_tools_each_turn_used(tmp_path, live_sessionmaker):
