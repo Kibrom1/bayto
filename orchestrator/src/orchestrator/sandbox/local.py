@@ -90,6 +90,9 @@ while IFS= read -r flag; do args+=("$flag"); done < "$FACTORY_DIR/tool-flags/$ro
 tools="$(awk '/^--/ {on = ($0 == "--allowedTools"); next} on {sub(/\(.*/, ""); if (!seen[$0]++) printf "%s%s", (n++ ? "," : ""), $0}' "$FACTORY_DIR/tool-flags/$role")"
 [ -z "$tools" ] || args+=(--tools "$tools")
 args+=(--strict-mcp-config --disable-slash-commands)
+# sbx writes a CLAUDE.md about the sandbox itself one folder above the project: 5,000 tokens a turn, and while it counts,
+# a project that only has an AGENTS.md never has it read.
+args+=(--settings "$(jq -cn --arg f "$(dirname "$(pwd -P)")/CLAUDE.md" '{claudeMdExcludes: [$f]}')")
 echo $$ > "$FACTORY_DIR/turn-$role.pid"  # exec keeps this PID, so TURN_KILL can end the turn from another exec
 exec claude -p "${args[@]}" --add-dir "$WORKSPACE_DIR" --append-system-prompt "$(cat "$WORKSPACE_DIR/roles/$role.md")" \
   --output-format stream-json --verbose --include-partial-messages

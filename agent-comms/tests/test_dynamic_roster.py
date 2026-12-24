@@ -52,6 +52,18 @@ def test_crew_briefs_use_sandbox_commands_and_project_rules(tmp_path):
     assert "off limits" not in eng
 
 
+def test_reply_briefs_describe_no_commands_and_open_no_shell(tmp_path):
+    catalog = load_catalog(CATALOG)
+    catalog["architect"]["tools"] = {"allow": ["Read"], "deny": ["Write", "Bash"]}
+    catalog["qa-tester"]["tools"] = {"allow": ["Read", "Bash(pytest:*)"], "deny": ["Write", "Bash"]}
+    res = build_team([{"role": "architect"}, {"role": "qa-tester"}], catalog, tmp_path, comms="reply")
+    arch = (tmp_path / "roles" / "architect.md").read_text()
+    assert "Your reply is your turn" in arch and not any(w in arch for w in ("handoff", "crew", "acp ", "Project rules"))
+    assert res["tools"]["architect"] == {"allow": ["Read"], "deny": ["Write", "Bash"]}
+    # A bare "Bash" on the deny list would win over the commands this seat may run.
+    assert res["tools"]["qa-tester"] == {"allow": ["Read", "Bash(pytest:*)"], "deny": ["Write"]}
+
+
 def test_unknown_comms_rejected(tmp_path):
     with pytest.raises(RosterError):
         build_team([{"role": "coordinator"}], load_catalog(CATALOG), tmp_path, comms="carrier-pigeon")

@@ -236,6 +236,9 @@ def test_a_turn_loads_only_the_tools_its_role_may_use_and_nothing_of_the_account
     args = done.stdout.splitlines()[0]
     assert " --tools Read,Grep,Bash,Edit --strict-mcp-config --disable-slash-commands " in args
     assert " ".join(flags) in args  # the permissions themselves are unchanged
+    # The sandbox puts its own CLAUDE.md one folder above the project; with it, a project's AGENTS.md is never read.
+    parent = (home / "work" / "app").resolve().parent
+    assert f'--settings {{"claudeMdExcludes":["{parent}/CLAUDE.md"]}}' in args
 
 
 def test_script_refuses_a_variable_that_is_not_anthropic(tmp_path):

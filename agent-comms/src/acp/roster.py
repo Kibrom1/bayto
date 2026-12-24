@@ -8,12 +8,13 @@ from typing import Any
 import yaml
 
 DEFAULT_MODEL = "claude-haiku"
-COMMS = ("acp", "crew")
+COMMS = ("acp", "crew", "reply")
 FACTORY_DIR = "/home/agent/work/factory"
 # Seats whose catalog profile denies Bash still need a shell to talk to the team; these are the only commands they get.
 MESSAGING_BASH = {
     "crew": ["Bash(handoff:*)", "Bash(crew:*)", f"Bash(touch {FACTORY_DIR}/ready/*)"],
     "acp": ["Bash(acp:*)"],
+    "reply": [],
 }
 
 
@@ -48,7 +49,8 @@ def build_team(entries: list[dict], catalog: dict[str, dict], out_dir: str | Pat
     """entries: [{"role": id, "model": optional, "harness": optional, "provider": optional}, ...]
 
     comms: "acp" briefs use the `acp` CLI; "crew" briefs use the workshop-style `handoff read` / `crew send`
-    commands that a team sandbox provides. extra: project rules appended to every brief.
+    commands that a team sandbox provides; "reply" is for seats whose reply is the message, so they get no commands.
+    extra: project rules appended to every brief.
     """
     if comms not in COMMS:
         raise RosterError(f"unknown comms {comms!r}; known: {list(COMMS)}")
@@ -70,6 +72,8 @@ def build_team(entries: list[dict], catalog: dict[str, dict], out_dir: str | Pat
         if "Bash" in deny:
             deny.remove("Bash")
             allow += MESSAGING_BASH[comms]
+            if not any(rule.startswith("Bash(") for rule in allow):
+                deny.append("Bash")  # nothing to run at all; a bare "Bash" here would also block an allowed command
         tools[seat] = {"allow": allow, "deny": deny}
         network.update(role.get("team_needs", {}).get("network", []))
     (out / "team.tsv").write_text("\n".join(team_rows) + "\n")
@@ -78,7 +82,10 @@ def build_team(entries: list[dict], catalog: dict[str, dict], out_dir: str | Pat
                       for s, e in zip(seats, entries))
     for seat, e in zip(seats, entries):
         role = catalog[e["role"]]
-        if comms == "crew":
+        if comms == "reply":
+            talk = ("Each message gives you the task and what the others have said so far. Your reply is your turn: the "
+                    "whole team and the human read it, and nothing else you do reaches them.\n")
+        elif comms == "crew":
             talk = (f"Read with `handoff read {seat} --json`, reply with `crew send ROLE \"text\"` (ROLE is a seat above or "
                     f"`human`; it stores the message and wakes the recipient). After sending, end your turn; never poll. "
                     f"{'' if 'Bash' in role['tools']['allow'] else 'Bash is off limits except for `handoff` and `crew` commands.'}\n")

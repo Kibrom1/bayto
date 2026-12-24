@@ -19,6 +19,11 @@ SEATS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _own_data_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("BAYTO_FACTORY_ROOT", str(tmp_path / "data"))
+
+
 def test_seat_id_is_a_safe_slug():
     assert seat_id("E2E Tester") == "e2e-tester"
     assert seat_id("  ") == "seat"
@@ -87,16 +92,6 @@ async def test_create_uses_the_provisioner_instead_of_env_create(live_sessionmak
     assert calls == [("sbx-p", ["pm", "qa-tester", "pm"])]
     assert runner.calls == []  # no bare `sbx env create`
     assert info.name == "sbx-p" and info.status == "running"
-
-
-def test_workspace_reaches_the_launcher_as_an_env_var(tmp_path):
-    (tmp_path / "dev-team").mkdir()
-    (tmp_path / "dev-team" / "run.sh").write_text('echo "${BAYTO_WORKSPACE_REPO:-unset}" > "$0.ws"\n')
-    run = tmp_path / "dev-team" / "run.sh"
-    asyncio.run(provision_team_sandbox("sbx-3", SEATS, repo_root=tmp_path))
-    assert Path(f"{run}.ws").read_text().strip() == "unset"
-    asyncio.run(provision_team_sandbox("sbx-3", SEATS, repo_root=tmp_path, workspace="/work/proj"))
-    assert Path(f"{run}.ws").read_text().strip() == "/work/proj"
 
 
 def test_the_real_launcher_mounts_the_workspace_when_given_one():
@@ -172,3 +167,43 @@ async def test_create_does_not_retry_for_other_errors(live_sessionmaker):
     with pytest.raises(SandboxProviderError, match="docker"):
         await provider.create(task_id, name="sbx-other", seats=SEATS)
     assert runner.calls == []
+
+
+def _fake_run_sh(tmp_path):
+    (tmp_path / "dev-team").mkdir()
+    (tmp_path / "dev-team" / "run.sh").write_text('printf "%s\\n%s\\n" "${BAYTO_COMMS:-}" "${BAYTO_WORKSPACE_REPO:-}" > "$0.env"\n')
+    return tmp_path / "dev-team" / "run.sh.env"
+
+
+def test_a_team_without_a_repository_gets_an_empty_one_and_not_this_projects(tmp_path):
+    seen = _fake_run_sh(tmp_path)
+    for _ in range(2):  # made once, reused after
+        asyncio.run(provision_team_sandbox("sbx-4", SEATS, repo_root=tmp_path))
+        folder = Path(seen.read_text().splitlines()[1])
+        assert folder.is_relative_to(tmp_path / "data") and [p.name for p in folder.iterdir()] == [".git"]
+    asyncio.run(provision_team_sandbox("sbx-4", SEATS, repo_root=tmp_path, workspace="/their/repo"))
+    assert seen.read_text().splitlines()[1] == "/their/repo"
+
+
+def test_streamed_seats_are_briefed_to_reply_and_not_to_message(tmp_path, monkeypatch):
+    seen = _fake_run_sh(tmp_path)
+    monkeypatch.setenv("BAYTO_STREAMING_TURNS", "1")
+    asyncio.run(provision_team_sandbox("sbx-5", SEATS, repo_root=tmp_path))
+    assert seen.read_text().splitlines()[0] == "reply"
+    monkeypatch.delenv("BAYTO_STREAMING_TURNS")
+    asyncio.run(provision_team_sandbox("sbx-5", SEATS, repo_root=tmp_path))
+    assert seen.read_text().splitlines()[0] == ""
+
+
+def test_the_roster_script_leaves_this_projects_rules_out_of_a_reply_brief(tmp_path):
+    import os
+    import sys
+    repo = Path(__file__).resolve().parents[2]
+    roles, roster = tmp_path / "roles", tmp_path / "roster.txt"
+    write_catalog(SEATS, roles, roster)
+    for comms, rules in (("reply", False), ("crew", True)):
+        out = tmp_path / comms
+        done = subprocess.run([sys.executable, str(repo / "dev-team" / "build-roster.py"), str(out), str(roster)], text=True,
+                              capture_output=True, env={**os.environ, "BAYTO_ROLES_DIR": str(roles), "BAYTO_COMMS": comms})
+        assert done.returncode == 0, done.stderr
+        assert ("## Project rules" in (out / "roles" / "pm.md").read_text()) is rules
