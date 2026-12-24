@@ -36,6 +36,9 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | After Bayto restarted, a paused session refused messages and attachments, though the room said they were saved for Resume | high | a paused session is written to directly, and the note shows in the transcript at once | `test_a_paused_session_takes_a_message_after_bayto_restarted` | #259 |
+| 2026-12-24 | A message to a session that had ended was accepted and then lost | medium | refused (409) | `test_a_message_to_an_ended_session_is_refused_not_lost` | #259 |
+| 2026-12-24 | Build-only agents could be added to a discussion, and anyone to a Build, where they never spoke | medium | refused, and not offered in the room | `test_a_build_agent_cannot_join_a_discussion`, `test_nobody_can_be_added_to_a_build` | #259 |
 | 2026-12-24 | With auto-resume on, a session that hit the usage limit and was later paused by hand was un-paused | medium | pause, resume and end cancel the schedule | `test_what_the_person_does_cancels_the_automatic_resume` | #258 |
 | 2026-12-24 | A repository could be swapped while a Build ran in it, so the change set was read from the wrong one | medium | refused while a session is running (409) | `test_the_repository_cannot_be_swapped_under_a_running_session` | #258 |
 | 2026-12-24 | The task board had no fixed order, and showed the old finished session while a new one was starting | medium | newest first; a running session wins; two queries instead of two per task | `test_tasks_are_listed_newest_first_and_do_not_move_when_one_changes`, `test_a_session_that_is_starting_is_shown_instead_of_the_finished_one` | #258 |
@@ -102,3 +105,4 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
   Continue as Build, Pause, Resume and delete passed again. The retry of a failed turn was checked in tests only.
 - 2026-12-24, live with real agents: an agent added to a running debate spoke in its turn, and End while paused wrote one
   synthesis (`user_stop`) in 9 s.
+- 2026-12-24, live with real agents: paused a debate, restarted Bayto, sent a message, resumed; the next agent followed it.

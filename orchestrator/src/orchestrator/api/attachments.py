@@ -23,6 +23,7 @@ from .. import context_extract as cx
 from ..models import Agent, Session, Task, TaskAttachment
 from ..retrieval import split_chunks
 from .deps import get_db_sessionmaker
+from .runtime import is_reachable, tell_session
 from .types import text
 
 router = APIRouter()
@@ -83,17 +84,19 @@ async def _task_or_404(db, task_id: uuid.UUID) -> Task:
 
 async def _room(db, request: Request, task_id: uuid.UUID, session_id: uuid.UUID | None):
     """Context is added and removed only from inside a running session: `session_id` is required, must belong to the
-    task, and the session must be running (or paused). Returns the session's runtime, to tell the team."""
+    task, and the session must be running (or paused)."""
     if session_id is None:
         raise HTTPException(422, detail=_error(
             "room_required", "context can only be added from inside a running session", "session_id"))
     sess = await db.get(Session, session_id)
     if sess is None or sess.task_id != task_id:
         raise HTTPException(404, detail=_error("session_not_found", "that session does not belong to this task"))
-    runtime = request.app.state.session_runtimes.get(session_id)
-    if runtime is None:
+    if not is_reachable(request.app.state.session_runtimes, sess):
         raise HTTPException(409, detail=_error("not_running", "that session is not running"))
-    return runtime
+
+
+async def _tell(sessionmaker, request: Request, session_id: uuid.UUID, body: str) -> None:
+    await tell_session(request.app.state.session_runtimes, sessionmaker, session_id, to=["*"], body=body)
 
 
 async def _require_room(sessionmaker, request: Request, task_id: uuid.UUID, session_id: uuid.UUID | None) -> None:
@@ -131,7 +134,7 @@ async def _add(sessionmaker, task_id: uuid.UUID, *, kind: str, name: str, source
                session_id: uuid.UUID | None = None, roles: list[str] | None = None) -> AttachmentOut:
     async with sessionmaker() as db:
         await _task_or_404(db, task_id)
-        runtime = await _room(db, request, task_id, session_id)
+        await _room(db, request, task_id, session_id)
         roles = await _clean_roles(db, roles)
         count = await db.scalar(select(func.count()).select_from(TaskAttachment).where(TaskAttachment.task_id == task_id))
         if (count or 0) >= MAX_ATTACHMENTS:
@@ -148,7 +151,7 @@ async def _add(sessionmaker, task_id: uuid.UUID, *, kind: str, name: str, source
         await db.refresh(row)
         out = _out(row)
     if roles is None:  # a restricted one is not announced: the note would name it to seats that may not see it
-        await runtime.conversation.send(sender="human", to=["*"], kind="note", body=_added_note(name, kind))
+        await _tell(sessionmaker, request, session_id, _added_note(name, kind))
     return out
 
 
@@ -260,7 +263,7 @@ async def remove_attachment(task_id: uuid.UUID, attachment_id: uuid.UUID, reques
         row = await db.get(TaskAttachment, attachment_id)
         if row is None or row.task_id != task_id:
             raise HTTPException(404, detail=_error("not_found", "attachment not found"))
-        runtime = await _room(db, request, task_id, session_id)
+        await _room(db, request, task_id, session_id)
         name, restricted = row.name, row.roles is not None
         await db.delete(row)
         audit.emit(action="attachment.removed", summary=f"Removed {row.kind} {row.name}" + (" during a session" if session_id else ""),
@@ -269,7 +272,7 @@ async def remove_attachment(task_id: uuid.UUID, attachment_id: uuid.UUID, reques
         await db.commit()
     if restricted:  # not announced, as when it was added: the note would name it to every seat
         return Response(status_code=204)
-    await runtime.conversation.send(
-        sender="human", to=["*"], kind="note",
-        body=f"I removed \"{name}\" from the shared context. Do not rely on it from now on.")
+    await _tell(
+        sessionmaker, request, session_id,
+        f"I removed \"{name}\" from the shared context. Do not rely on it from now on.")
     return Response(status_code=204)

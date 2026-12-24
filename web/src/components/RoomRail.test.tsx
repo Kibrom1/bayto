@@ -110,6 +110,13 @@ describe('RoomRail roster (UX-06)', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/sessions/s1/participants')?.body).toEqual({ agent_id: 'x2' }))
   })
 
+  it('does not offer to add anyone to a Build, whose team is fixed', () => {
+    const p = props()
+    const team = p.detail.turn_counts.map((r) => ({ ...r, participant: 'build-developer' }))
+    render(<RoomRail {...p} detail={{ ...p.detail, turn_counts: team }} />)
+    expect(screen.queryByRole('button', { name: 'Add agent' })).toBeNull()
+  })
+
   it('hides seat controls once the session is not live or paused', () => {
     render(<RoomRail {...props({ canEdit: false })} />)
     expect(screen.queryByRole('button', { name: 'Add agent' })).toBeNull()

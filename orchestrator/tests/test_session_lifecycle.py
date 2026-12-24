@@ -340,3 +340,34 @@ async def test_what_the_person_does_cancels_the_automatic_resume(client, live_se
         assert sid not in auto_resume.pending()
     finally:
         auto_resume.forget(sid)
+
+
+async def _human_notes(sm, sid):
+    async with sm() as db:
+        return [m.body for m in (await db.execute(select(MessageRow).where(
+            MessageRow.session_id == sid, MessageRow.from_ == "human").order_by(MessageRow.seq))).scalars()]
+
+
+async def test_a_paused_session_takes_a_message_after_bayto_restarted(client, live_sessionmaker, monkeypatch, tmp_path):
+    """The room says the message is saved for Resume; with no runtime in memory it was refused."""
+    monkeypatch.setenv("BAYTO_FACTORY_ROOT", str(tmp_path))
+    sid = await _new(client, live_sessionmaker, "needs_human")
+    assert sid not in app.state.session_runtimes
+    r = await client.post(f"/sessions/{sid}/interject", json={"body": "use the smaller one"})
+    assert r.status_code == 200, r.text
+    assert await _human_notes(live_sessionmaker, sid) == ["use the smaller one"]
+    async with live_sessionmaker() as db:
+        task_id = (await db.get(Session, sid)).task_id
+    r = await client.put(f"/tasks/{task_id}/attachments/file", params={"name": "a.md", "session_id": str(sid)}, content=b"facts")
+    assert r.status_code == 201, r.text
+    assert len(await _human_notes(live_sessionmaker, sid)) == 2
+
+
+@pytest.mark.parametrize("status", ["finished", "failed", "orphaned"])
+async def test_a_message_to_an_ended_session_is_refused_not_lost(client, live_sessionmaker, status):
+    sid = await _new(client, live_sessionmaker, status)
+    app.state.session_runtimes[sid] = object()  # the old runtime stays in memory after the end
+    try:
+        assert (await client.post(f"/sessions/{sid}/interject", json={"body": "hello?"})).status_code == 409
+    finally:
+        app.state.session_runtimes.pop(sid)
