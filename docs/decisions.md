@@ -230,3 +230,12 @@ A discussion on a task with a workspace was given this project's repository, so 
 
 ## 2026-12-24: in a streamed discussion the reply is the turn
 Discussion seats sent their argument to each other with `crew send` and gave the room a receipt ("Sent my assessment to PM"), so the transcript, rolling summary and synthesis missed the substance. With `BAYTO_STREAMING_TURNS=1`, discussions now follow Build (2026-11-05): `crew`, `crew-notify` and `handoff` are denied, and the prompt says everyone reads the reply. The long-lived seats could only answer through `crew`, so they are no longer started for any streamed session, and a failed turn is retried once as a fresh turn and then pauses for a human instead of waking one. The cost: no third path when `claude -p` fails twice. Without streamed turns nothing changes. An existing discussion sandbox is rebuilt on its next session, because the seats' denied tools are part of its fingerprint.
+
+## 2026-12-24: Pause, Resume, restart and End keep what the person decided
+Found by reading those paths; every case has a test that failed before.
+- **Start and Resume take a row lock** on the session and its task. Several clicks at once used to launch several runners, and two sessions of one task could start together.
+- **A relaunch does not change the status it finds.** Restarting Bayto set a `stopping` or `cancelling` session back to `active`, so an ended session ran on. A session that was ended or paused while it was relaunching now stays so, and `started_at` keeps the first start.
+- **End on a paused session writes the synthesis.** No runner is alive then, so the session just closed although the room promises a write-up. A runner is started that only writes it, without a sandbox. With no turns, or no model configured, it closes as before.
+- **A failed synthesis pauses the session** instead of failing it, which lost a Build's change set. Resume (or End again) retries only the write-up. A failed rolling summary is logged and caught up on the next turn.
+- **A resumed turn carries the human's notes**, including those written during the pause, and a seat that was muted or removed no longer gets its unanswered turn back, so removing a seat that cannot run gets the session moving.
+- **A round is counted per lap**, not by seat 0 speaking: with that seat muted, `max_rounds` never ended the session. Muting everyone pauses with a reason instead of crashing.

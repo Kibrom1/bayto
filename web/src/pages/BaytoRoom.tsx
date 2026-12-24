@@ -43,6 +43,7 @@ const STOP_REASONS: Record<string, string> = {
   staleness: 'the agents stopped adding new arguments',
   converged: 'the agents converged on an answer',
   user_stop: 'it was stopped from the room',
+  user_stop_no_runner: 'it was stopped from the room while nothing was running',
   budget_exceeded: 'it reached its budget',
   build_complete: 'the tests passed and the reviewer approved the change',
 }
@@ -353,7 +354,7 @@ export function BaytoRoom() {
           {status === 'finished' && modeName && modeName !== 'build' && (
             <Link className="btn" to={`/setup/${session.task_id}?mode=build`}>Continue as Build</Link>
           )}
-          {!finished && <button type="button" className="btn danger" onClick={() => setConfirmStop(true)}>End &amp; synthesize</button>}
+          {(canSend || paused) && <button type="button" className="btn danger" onClick={() => setConfirmStop(true)}>End &amp; synthesize</button>}
           {removable && (
             <>
               <button type="button" className="btn" onClick={() => run(() => archiveSession(sessionId!, !session.archived_at), session.archived_at ? 'Session restored' : 'Session archived')}>

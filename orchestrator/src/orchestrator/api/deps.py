@@ -58,6 +58,14 @@ def get_hand_raise_scorer_factory(request: Request) -> Callable[[], HandRaiseSco
     return request.app.state.scorer_factory
 
 
+def get_write_up_seams(request: Request) -> Callable[[], dict]:
+    """What a runner that only writes the final summary needs, built when called: ending a session must work even
+    where no model is configured, so a failure here must not reject the request itself."""
+    state = request.app.state
+    return lambda: {"sandbox_provider": state.sandbox_provider_factory(), "summarizer": state.summarizer_factory(),
+                    "synthesizer": state.synthesizer_factory(), "scorer_factory": state.scorer_factory}
+
+
 async def default_login_check() -> None:
     """Before a session starts or resumes: with the subscription CLI as the moderator backend, make
     sure the `claude` login still works, so an expired login fails here with a clear message instead

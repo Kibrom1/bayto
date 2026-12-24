@@ -359,6 +359,14 @@ describe('BaytoRoom', () => {
     expect(screen.getByText(/the agents see it when you press resume/i)).toBeInTheDocument()
   })
 
+  it('offers End only when the server can act on it', async () => {
+    await renderWithStatus('needs_human')
+    expect(screen.getByRole('button', { name: /end & synthesize/i })).toBeInTheDocument()
+    cleanup()
+    await renderWithStatus('starting')
+    expect(screen.queryByRole('button', { name: /end & synthesize/i })).toBeNull()
+  })
+
   it('hides Pause and End once the session has ended', async () => {
     await renderWithStatus('finished')
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()

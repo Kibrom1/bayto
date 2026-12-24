@@ -28,7 +28,8 @@ from ..moderator.runner import STATUS_ACTIVE, STATUS_CANCELLING, STATUS_NEEDS_HU
 from ..models_catalog import seat_model_problem
 from ..providers import provider_id_of
 from ..modes_registry import ModeNotFoundError, ModeParseError, resolve_mode
-from .deps import get_db_sessionmaker, get_login_check, get_hand_raise_scorer_factory, get_sandbox_provider, get_summarizer, get_synthesizer
+from .deps import (get_db_sessionmaker, get_hand_raise_scorer_factory, get_login_check, get_sandbox_provider, get_summarizer,
+                   get_synthesizer, get_write_up_seams)
 from .runtime import _retire_runtime, factory_root, launch_runner, clear_stage, session_failures, session_stages, stage_seconds
 from .types import LABEL_MAX, MESSAGE_MAX, REASON_MAX, text
 
@@ -266,6 +267,8 @@ BUSY_STATUSES = ("starting", "active", "stopping", "cancelling")
 
 
 async def _refuse_if_task_busy(db, row) -> None:
+    # Hold the task until the caller commits: two sessions of it started at the same moment would each see no other.
+    await db.execute(select(Task.id).where(Task.id == row.task_id).with_for_update())
     other = await db.scalar(
         select(Session).where(Session.task_id == row.task_id, Session.id != row.id,
                               Session.status.in_(BUSY_STATUSES)).limit(1))
@@ -299,7 +302,8 @@ async def start_session(
                                                      f"cannot start a session in status {pre.status!r}"))
     await login_check()
     async with sessionmaker() as db:
-        row = await db.get(Session, session_id)
+        # Locked until the commit below: a double click must not launch two runners.
+        row = await db.get(Session, session_id, with_for_update=True)
         if row is None:
             raise HTTPException(404, detail=_error("not_found", "session not found"))
         if row.status != STATUS_CREATED:
@@ -382,9 +386,10 @@ async def stop_session(
     req: StopRequest,
     request: Request,
     sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
+    write_up_seams=Depends(get_write_up_seams),
 ) -> dict:
     async with sessionmaker() as db:
-        row = await db.get(Session, session_id)
+        row = await db.get(Session, session_id, with_for_update=True)
         if row is None:
             raise HTTPException(404, detail=_error("not_found", "session not found"))
         if row.status not in (STATUS_ACTIVE, STATUS_NEEDS_HUMAN):
@@ -413,9 +418,28 @@ async def stop_session(
 
     # No runner loop is alive for this session (a paused session's loop has already exited, or the process restarted):
     # nothing would ever act on `stopping`/`cancelling`, and a session stuck there blocks every new session of its task.
-    # Close it here, without a synthesis, since the runner that would write one is gone.
+    # If a synthesis was asked for and there is something to write up, start a runner that only does that; else close it here.
     live = request.app.state.running_sessions.get(session_id)
-    if live is None or live.done():
+    gone = live is None or live.done()
+    if gone and req.synthesize:
+        async with sessionmaker() as db:
+            has_turns = await db.scalar(select(func.count(Turn.id)).where(Turn.session_id == session_id))
+        seams = None
+        if has_turns:
+            try:
+                seams = write_up_seams()
+            except Exception:
+                log.exception("session %s: no way to write the final summary; ending without one", session_id)
+        if seams is not None:
+            task = asyncio.create_task(launch_runner(
+                session_id, sessionmaker=sessionmaker, **seams,
+                running_sessions=request.app.state.running_sessions,
+                session_runtimes=request.app.state.session_runtimes,
+            ))
+            _launch_tasks.add(task)
+            task.add_done_callback(_launch_tasks.discard)
+            gone = False
+    if gone:
         async with sessionmaker() as db:
             row = await db.get(Session, session_id)
             if row is not None and row.status in (STATUS_STOPPING, STATUS_CANCELLING):
@@ -496,7 +520,8 @@ async def resume_session(
                 f"can only resume a paused (needs_human) session (current status: {pre.status!r})"))
     await login_check()
     async with sessionmaker() as db:
-        row = await db.get(Session, session_id)
+        # Locked until the commit below: a double click must not launch two runners.
+        row = await db.get(Session, session_id, with_for_update=True)
         if row is None:
             raise HTTPException(404, detail=_error("not_found", "session not found"))
         if row.status != STATUS_NEEDS_HUMAN:
