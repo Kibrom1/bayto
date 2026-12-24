@@ -15,6 +15,7 @@ import asyncio
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -81,10 +82,21 @@ def _tail(text: str, n: int = 1500) -> str:
     return text[-n:].strip()
 
 
+def _empty_project() -> Path:
+    """The project folder of a team whose task has no repository. This project's own used to be mounted, so a team that
+    discussed anything at all could read Bayto's source and took its AGENTS.md for theirs. The launcher wants a git folder."""
+    from ..api.runtime import factory_root  # imported here: api.runtime imports this package
+    folder = factory_root().resolve() / "no-repository"
+    if not (folder / ".git").exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(folder)], check=True, capture_output=True, timeout=30)
+    return folder
+
+
 async def provision_team_sandbox(name: str, seats: list[SeatSpec], *, repo_root: Path = REPO_ROOT,
                                  timeout: float = 900.0, workspace: str | None = None) -> None:
     """Create sandbox `name` with one seat per entry of `seats` (runs dev-team/run.sh with SESSION=none).
-    `workspace` is the host repository to mount read-write instead of this project's own (Build mode)."""
+    `workspace` is the host repository to mount read-write; without one the team gets an empty project."""
     script = repo_root / "dev-team" / "run.sh"
     if not script.exists():
         raise SandboxProviderError(f"{script} not found; cannot build the team sandbox")
@@ -96,8 +108,9 @@ async def provision_team_sandbox(name: str, seats: list[SeatSpec], *, repo_root:
         write_catalog(seats, roles_dir, roster_file)
         env = child_env({"ROSTER": str(roster_file), "BAYTO_ROLES_DIR": str(roles_dir),
                          "SESSION": "none", "NO_SWITCH": "1"})
-        if workspace:
-            env["BAYTO_WORKSPACE_REPO"] = workspace
+        env["BAYTO_WORKSPACE_REPO"] = workspace or str(await asyncio.to_thread(_empty_project))
+        if os.environ.get("BAYTO_STREAMING_TURNS") == "1":  # as LocalSbxSandboxProvider.supports_streaming
+            env["BAYTO_COMMS"] = "reply"
         async with _BUILD_LOCK:
             proc = await asyncio.create_subprocess_exec(
                 "bash", str(script), name, cwd=str(repo_root), env=env,
