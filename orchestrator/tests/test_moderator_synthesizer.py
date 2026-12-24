@@ -15,7 +15,7 @@ from orchestrator.moderator.synthesizer import (
     SynthesizerError,
     _parse_tool_use,
 )
-from orchestrator.moderator.turn_summary import TurnSummary
+from orchestrator.moderator.turn_summary import TurnSummary, tools_note
 
 SESSION = uuid.uuid4()
 
@@ -141,3 +141,19 @@ async def test_a_per_call_model_overrides_the_app_default():
     await synth.synthesize(mk_view(), "s", [])
     await synth.synthesize(mk_view(), "s", [], model="claude-opus-5-5")
     assert [c["model"] for c in client.messages.calls] == ["default-model", "claude-opus-5-5"]
+
+
+async def test_recorded_tools_reach_the_writer_and_unknown_ones_are_left_out():
+    client = FakeAnthropicClient(canned_response({}, []))
+    synthesizer = AnthropicSynthesizer(model="claude-opus-fake", client=client)
+    await synthesizer.synthesize(mk_view(), "summary", [
+        TurnSummary(speaker="a", content="hi", round=1, tools="Read x2"), TurnSummary(speaker="b", content="yo", round=1)])
+    await synthesizer.synthesize(mk_view(), "summary", [TurnSummary(speaker="b", content="yo", round=1)])
+    with_tools, without = (c["messages"][0]["content"] for c in client.messages.calls)
+    assert "a (tools used: Read x2): hi" in with_tools and "[round 1] b: yo" in with_tools
+    assert "recorded by the system" in with_tools and "tools used" not in without
+
+
+def test_tools_note_tells_none_used_from_not_recorded():
+    assert tools_note([]) == "none"
+    assert tools_note(None) is None and tools_note("Read") is None and tools_note([{"x": 1}, 3]) is None

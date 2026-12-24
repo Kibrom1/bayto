@@ -89,7 +89,12 @@ def _tool_definition() -> dict:
 
 def _user_content(view: ConversationView, summary: str, all_turns: list[TurnSummary]) -> str:
     lines = [f"Rolling summary: {summary or '(none)'}", "", "Full transcript:"]
-    lines.extend(f"[round {t.round}] {t.speaker}: {t.content}" for t in all_turns)
+    lines.extend(f"[round {t.round}] {t.speaker}{f' (tools used: {t.tools})' if t.tools else ''}: {t.content}"
+                 for t in all_turns)
+    if any(t.tools for t in all_turns):
+        lines += ["", "\"tools used\" was recorded by the system, not claimed by the speaker. It shows that a tool was "
+                      "called, not on what or whether it worked. Do not write that nobody read the files or ran a "
+                      "command when it shows that someone did; where it is missing, it is unknown."]
     lines.append("")
     lines.append("Submit the final synthesis (and a minority report only if the criteria above are met).")
     return "\n".join(lines)
