@@ -36,6 +36,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A room left open on a session deleted elsewhere kept asking for it every few seconds and said nothing | low | says it was deleted and stops asking | `says so and stops asking when the session is deleted while the room is open`; live | #262 |
+| 2026-12-24 | The start text showed a command ("sbx env create"); the model pickers on the setup page were unstyled | low | plain words, shared field style | seen in a browser | #262 |
 | 2026-12-24 | The moderator's own model calls (summaries, scoring, the write-up) were missing from the spend and from the dollar cap | high | every call goes to the session's ledger | `test_the_moderators_own_calls_count_towards_the_dollar_cap`, `test_what_a_call_cost_is_collected_once_and_a_rejected_reply_counts_too` | #260 |
 | 2026-12-24 | Room at desktop width: "Team & context" did nothing, the roster line ran out of its panel, "Jump to latest" covered the result | low | hidden, wrapped, hidden once ended | seen in a browser, desktop and phone width | #260 |
 | 2026-12-24 | The final write-up can say nobody looked at the files when an agent did: the writer saw the replies, not the tools used | low | each turn keeps the names of its tools and the writer gets them | `test_the_write_up_is_told_which_tools_each_turn_used`; live | #261 |
