@@ -167,11 +167,17 @@ async def set_task_workspace(
     sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
 ) -> TaskCreateResponse:
     """Give an existing task a repository, for example to continue a finished discussion as a Build."""
+    from .sessions import _BUSY_STATUSES
     workspace = await _validated_workspace(ws)
     async with sessionmaker() as db:
         row = await db.get(Task, task_id)
         if row is None:
             raise HTTPException(status_code=404, detail={"error": {"code": "task_not_found", "detail": "task not found"}})
+        if workspace != row.workspace and await db.scalar(
+                select(Session.id).where(Session.task_id == task_id, Session.status.in_(_BUSY_STATUSES)).limit(1)):
+            # The running team works in the old one, and its change set is read from the task's repository at the end.
+            raise HTTPException(status_code=409, detail={"error": {"code": "task_busy", "field": "workspace",
+                                "detail": "a session is running in this task's repository; end it before changing the repository or its commands"}})
         row.workspace = workspace
         audit.emit(action="task.workspace_set", summary=f"Set the repository for {row.title}", task_id=row.id,
                            subject_type="task", subject_id=row.id,
@@ -366,28 +372,25 @@ class TaskListOut(BaseModel):
 
 @router.get("/tasks", response_model=list[TaskListOut])
 async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> list[TaskListOut]:
+    from .sessions import _BUSY_STATUSES  # sessions imports this module's helpers too
     async with sessionmaker() as db:
-        tasks = (await db.execute(select(Task))).scalars().all()
+        tasks = (await db.execute(select(Task).order_by(Task.created_at.desc(), Task.id))).scalars().all()
+        # "Last" means last activity, not last row inserted: a running session first (one that is still starting has
+        # no started_at yet), then the latest started_at, so a session that was never started only shows when it is
+        # the only one. One query for all tasks: the board asks again every few seconds.
+        last = {s.task_id: s for s in (await db.execute(
+            select(Session).where(Session.archived_at.is_(None)).distinct(Session.task_id)
+            .order_by(Session.task_id, Session.status.in_(_BUSY_STATUSES).desc(),
+                      Session.started_at.desc().nullslast(), Session.id)
+        )).scalars()}
+        syntheses = {sid: aid for aid, sid in (await db.execute(
+            select(Artifact.id, Artifact.session_id).where(
+                Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s in last.values()]))
+        )).all()}
         out = []
         for task in tasks:
-            # "Last" means last activity, not last row inserted: order by started_at so an
-            # unstarted session (started_at is null) never outranks one that's actually
-            # run, UNLESS it's literally the only session the task has (NULLS LAST puts it
-            # last among several, but it's still the one and only row when there's just
-            # one). See docs/decisions.md if this ever needs a real created_at tiebreak.
-            last_session = (await db.execute(
-                select(Session).where(Session.task_id == task.id, Session.archived_at.is_(None))
-                .order_by(Session.started_at.desc().nullslast())
-                .limit(1)
-            )).scalar_one_or_none()
-
-            output_artifact_id = None
-            if last_session is not None:
-                output_artifact_id = await db.scalar(
-                    select(Artifact.id).where(Artifact.session_id == last_session.id,
-                                               Artifact.type == "synthesis")
-                )
-
+            last_session = last.get(task.id)
+            output_artifact_id = syntheses.get(last_session.id) if last_session is not None else None
             out.append(TaskListOut(
                 id=task.id, title=task.title, brief=task.brief, output_type=task.output_type,
                 status=last_session.status if last_session is not None else None,

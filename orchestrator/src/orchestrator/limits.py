@@ -11,7 +11,7 @@ test is the primary one and why a short-message phrase match remains as a backst
    stderr of a failed command or an answer that arrived through the message log.
 
 A reset time is taken from the message when it has one: `...limit reached|1760000000` (epoch seconds, the older CLI form),
-`resets 5pm (America/New_York)`, `resets at 3:30 PM`, a `resetsAt` epoch, or `retry-after`/"try again in N minutes".
+`resets 5pm (America/New_York)`, `resets Oct 26, 9pm` (a weekly limit), `resets at 3:30 PM`, a `resetsAt` epoch, or `retry-after`/"try again in N minutes".
 Anything else gives None and the caller waits DEFAULT_RETRY_MINUTES.
 """
 from __future__ import annotations
@@ -51,7 +51,8 @@ class LimitHit:
 
 
 _EPOCH_SUFFIX = re.compile(r"\|\s*(\d{9,11})\s*$")
-_RESETS_AT = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)?|UTC)\))?", re.I)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_RESETS_AT = re.compile(r"resets?\s+(?:on\s+)?(?:(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)?|UTC)\))?", re.I)
 _RETRY_MIN = re.compile(r"(?:try again|retry)\s+in\s+(\d+)\s*(minute|min|hour|hr|second|sec)", re.I)
 
 
@@ -80,7 +81,7 @@ def parse_reset(text: str, *, now: datetime | None = None) -> datetime | None:
         return now + timedelta(seconds=secs)
     m = _RESETS_AT.search(text)
     if m:
-        hour, minute, ampm, zone = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower(), m.group(4)
+        hour, minute, ampm, zone = int(m.group(3)), int(m.group(4) or 0), (m.group(5) or "").lower(), m.group(6)
         if ampm == "pm" and hour < 12:
             hour += 12
         elif ampm == "am" and hour == 12:
@@ -94,7 +95,14 @@ def parse_reset(text: str, *, now: datetime | None = None) -> datetime | None:
             return None
         local_now = now.astimezone(tz)
         candidate = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if candidate <= local_now:
+        if m.group(1):
+            try:
+                candidate = candidate.replace(month=_MONTHS.index(m.group(1).lower()) + 1, day=int(m.group(2)))
+                if candidate < local_now - timedelta(days=30):  # said in December about January
+                    candidate = candidate.replace(year=candidate.year + 1)
+            except ValueError:  # no such day
+                return None
+        elif candidate <= local_now:
             candidate += timedelta(days=1)
         return candidate.astimezone(timezone.utc)
     return None

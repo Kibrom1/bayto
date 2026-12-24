@@ -68,6 +68,26 @@ def _ts(dt) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S UTC") if dt else "-"
 
 
+def _code_changes(cs: dict) -> str:
+    """What a Build left on its branch: the facts of the change set, one line each."""
+    tests, review, opened = cs.get("tests"), cs.get("review"), cs.get("pull_request")
+    lines = [
+        f"- Branch: {_one_line(cs.get('branch'))} (from {_one_line(cs.get('base_branch'))})",
+        f"- Outcome: {'ready to merge' if cs.get('status') == 'ready_to_merge' else 'needs a person'}",
+        f"- Size: {cs.get('files_changed', 0)} files, +{cs.get('insertions', 0)} -{cs.get('deletions', 0)}",
+        "- Tests: " + (f"{_one_line(tests.get('command') or 'a test run')}, exit code {_one_line(tests.get('exit_code'))}"
+                       if tests else "none reported"),
+        f"- Review: {_one_line(review.get('verdict')) if review else 'none reported'}",
+    ]
+    if opened:
+        lines.append(f"- Pull request: {_one_line(opened.get('url'))}")
+    for label, items in (("Commits", [f"{_one_line(c.get('sha'), 12)} {_one_line(c.get('subject'))}" for c in cs.get("commits") or []]),
+                         ("Open issues", [_one_line(i, 600) for i in cs.get("open_issues") or []])):
+        if items:
+            lines += ["", f"**{label}**", "", *(f"- {i}" for i in items)]
+    return "\n".join(lines)
+
+
 def _section(title: str, body: str) -> str:
     return f"## {title}\n\n{body}\n"
 
@@ -134,6 +154,9 @@ async def build_record(sessionmaker: async_sessionmaker, session_id: uuid.UUID) 
     out.append(_section("Minority report", artifact_body("minority_report", "_No dissent was recorded._")))
     if any(by_type.get(k) for k in DECISION_TYPES):
         out.append(_section("Decisions and action items", artifact_body(DECISION_TYPES, "")))
+
+    for a in by_type.get("change_set", []):
+        out.append(_section("Code changes", _code_changes(a.content_json or {})))
 
     visible = [m for m in messages if m.kind not in INTERNAL_KINDS and not m.kind.startswith("x-")]
 

@@ -243,3 +243,28 @@ async def test_semantic_retrieval_is_off_by_default_and_can_be_set_on_create(liv
         assert (await c.get(f"/tasks/{missing}/retrieval")).status_code == 404
         assert (await c.put(f"/tasks/{missing}/retrieval", json={"semantic_retrieval": True})).status_code == 404
         assert (await c.put(f"/tasks/{off['id']}/retrieval", json={"semantic_retrieval": "yes please"})).status_code == 422
+
+
+async def test_tasks_are_listed_newest_first_and_do_not_move_when_one_changes(live_sessionmaker):
+    ids = [(await _make_task(live_sessionmaker)).id for _ in range(3)]
+    async with live_sessionmaker() as db:
+        for n, i in enumerate(ids):
+            (await db.get(Task, i)).created_at = datetime.now(timezone.utc) + timedelta(seconds=n)
+            await db.commit()
+        (await db.get(Task, ids[1])).title = "renamed"  # an UPDATE moves the row in an unordered table scan
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        listed = [t["id"] for t in (await client.get("/tasks")).json()]
+    assert [i for i in listed if uuid.UUID(i) in ids] == [str(i) for i in reversed(ids)]
+
+
+async def test_a_session_that_is_starting_is_shown_instead_of_the_finished_one(live_sessionmaker):
+    task = await _make_task(live_sessionmaker)
+    mode = await _make_mode(live_sessionmaker, "m-starting")
+    async with live_sessionmaker() as db:
+        db.add_all([Session(task_id=task.id, mode_id=mode.id, status="finished", started_at=datetime.now(timezone.utc)),
+                    Session(task_id=task.id, mode_id=mode.id, status="starting", started_at=None)])
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        [body] = [t for t in (await client.get("/tasks")).json() if t["id"] == str(task.id)]
+    assert body["status"] == "starting" and body["output_artifact_id"] is None

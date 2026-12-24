@@ -21,7 +21,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sse_starlette.sse import EventSourceResponse
 
-from .. import audit
+from .. import audit, auto_resume
 from ..models import Agent, Artifact, Message, Mode, Report, Session, SessionAgent, Task, Turn, UsageLedger
 from ..moderator.budget import session_usage
 from ..moderator.runner import STATUS_ACTIVE, STATUS_CANCELLING, STATUS_NEEDS_HUMAN, STATUS_STOPPING
@@ -402,6 +402,7 @@ async def stop_session(
                            detail={"synthesize": req.synthesize, "reason": req.reason})
         await db.commit()
         new_status = row.status
+    auto_resume.forget(session_id)
 
     # M2.9: `synthesize` is already durable via the status value itself (STOPPING vs
     # CANCELLING), so a crash can't lose that -- but `reason` was accepted and never
@@ -484,6 +485,7 @@ async def pause_session(
         audit.emit(action="session.paused", summary="Paused the session", task_id=row.task_id,
                            session_id=session_id, subject_type="session", subject_id=session_id)
         await db.commit()
+    auto_resume.forget(session_id)  # an earlier usage limit must not un-pause what a person paused
     return {"session": {"id": str(session_id), "status": STATUS_NEEDS_HUMAN}}
 
 
@@ -537,6 +539,7 @@ async def resume_session(
         audit.emit(action="session.resumed", summary="Resumed the session", task_id=row.task_id,
                            session_id=session_id, subject_type="session", subject_id=session_id)
         await db.commit()
+    auto_resume.forget(session_id)
 
     task = asyncio.create_task(launch_runner(
         session_id, sessionmaker=sessionmaker, sandbox_provider=sandbox_provider,

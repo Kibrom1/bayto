@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from orchestrator import auto_resume
 from orchestrator.api.deps import get_write_up_seams
 from orchestrator.api.runtime import launch_runner
 from orchestrator.app import app
@@ -323,3 +324,19 @@ async def test_a_seat_that_cannot_be_added_pauses_with_the_reason(client, live_s
     finally:
         await _end(running, runtimes)
     assert "c" not in provider.turns
+
+
+@pytest.mark.parametrize("status,action,body", [("active", "pause", None), ("needs_human", "resume", None),
+                                                 ("needs_human", "stop", {"synthesize": False})])
+async def test_what_the_person_does_cancels_the_automatic_resume(client, live_sessionmaker, monkeypatch, status, action, body):
+    """A session that hit the usage limit, was resumed by hand and later paused by hand, must stay paused."""
+    monkeypatch.setenv(auto_resume.ENV, "1")
+    _wire_fakes(FakeSandboxProvider())
+    sid = await _new(client, live_sessionmaker, status)
+    auto_resume.schedule(sid, datetime.now(timezone.utc) + timedelta(hours=1))
+    try:
+        r = await client.post(f"/sessions/{sid}/{action}", json=body)
+        assert r.status_code == 202, r.text
+        assert sid not in auto_resume.pending()
+    finally:
+        auto_resume.forget(sid)

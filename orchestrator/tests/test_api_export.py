@@ -92,3 +92,22 @@ async def test_unfinished_session_still_exports_with_a_note(client, live_session
     r = await client.get(f"/sessions/{sid}/export")
     assert r.status_code == 200
     assert "Unfinished session" in r.text and "No synthesis was written" in r.text
+
+
+async def test_a_build_record_says_what_changed(client, live_sessionmaker):
+    sid = await _seed(live_sessionmaker)
+    async with live_sessionmaker() as db:
+        db.add(Artifact(session_id=sid, type="change_set", source_turn_ids=[], content_json={
+            "branch": "bayto/build-1", "base_branch": "main", "status": "needs_you", "files_changed": 1, "insertions": 2,
+            "deletions": 0, "commits": [{"sha": "abc123", "subject": "add `b`\n# injected"}],
+            "tests": {"command": "pytest -q", "exit_code": 0}, "review": {"verdict": "approve"},
+            "open_issues": ["Edits were never committed"], "pull_request": {"url": "https://github.com/acme/app/pull/7"}}))
+        await db.commit()
+    md = (await client.get(f"/sessions/{sid}/export")).text
+    part = md.split("## Code changes")[1].split("\n## ")[0]
+    for text in ("bayto/build-1", "main", "abc123", "pytest -q", "exit code 0", "approve", "Edits were never committed",
+                 "https://github.com/acme/app/pull/7", "+2"):
+        assert text in part, text
+    assert "\n# injected" not in md
+    plain = (await client.get(f"/sessions/{await _seed(live_sessionmaker)}/export")).text
+    assert "## Code changes" not in plain
