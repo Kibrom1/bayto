@@ -73,6 +73,7 @@ from ..providers.gateway import BUILD_FALLBACK_VAR, BUILD_FLAG, build_fallback_m
 from ..pubsub import PubSub
 from ..sandbox.provider import SandboxCommandError, SandboxInfo, SandboxProvider
 from ..sandbox.turns import Commands, TextDelta, ToolUse, TurnResult
+from ..workspace import build_branch_name
 from ..floor import (
     AskHuman,
     ConversationView,
@@ -511,8 +512,23 @@ class ModeratorRunner:
             human_replied_since_last_turn=human_replied,
         )
 
+    async def _accepted_before(self, session, follow_up: dict | None) -> str | None:
+        """The test failure that the person let stand in the finished Build this one changes, in the words of its result."""
+        if not follow_up:
+            return None
+        change = await session.scalar(
+            select(Artifact.content_json).join(SessionRow, SessionRow.id == Artifact.session_id)
+            .where(Artifact.session_id == uuid.UUID(follow_up["session_id"]), Artifact.type == "change_set",
+                   SessionRow.stop_reason == "build_complete"))
+        tests = (change or {}).get("tests") or {}
+        return (tests.get("tail") or "")[:2000] if tests.get("exit_code") else None
+
     async def _failure_accepted(self, session, speaker: str | None) -> bool:
-        """Did a person write a note between an earlier test report of this seat and its latest one?"""
+        """Did a person write a note between an earlier test report of this seat and its latest one, or let a failure
+        stand in the Build that this one changes? The tester decides whether it is the same failure."""
+        row = await session.get(SessionRow, self._session_id)
+        if await self._accepted_before(session, row.follow_up) is not None:
+            return True
         replies = (await session.execute(
             select(MessageRow.seq, MessageRow.body).where(MessageRow.session_id == self._session_id,
                                                           MessageRow.from_ == speaker, MessageRow.kind != "assignment")
@@ -1256,6 +1272,13 @@ class ModeratorRunner:
                              "only about that change. The branch already has the earlier build's work, so read the files "
                              "as they are now, keep what is there and do not build it again. Plan, test and review the "
                              "new change; the diff against the base branch shows the earlier work as well.")
+                async with self._sessionmaker() as session:
+                    accepted = await self._accepted_before(session, row.follow_up)
+                if accepted is not None:
+                    lines.append("In the earlier build the person accepted that some tests fail here. Exactly those failures "
+                                 "may stay in this session too, so the tester can report a pass when nothing else fails; "
+                                 f"any other failure is a fail. The earlier tester's report ended:\n<earlier_test_report>\n"
+                                 f"{accepted}\n</earlier_test_report>")
             else:
                 lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
                              "about that question. Answer it directly. Do not go through the whole task again, and say so "
@@ -1266,7 +1289,8 @@ class ModeratorRunner:
                          "the files that matter before you make claims about them. This is a discussion, so nobody "
                          "changes files or runs commands here.")
         elif ws:
-            lines.append(f"Workspace: git repository, base branch {ws.get('base_branch', 'main')}")
+            lines.append(f"Workspace: git repository, base branch {ws.get('base_branch', 'main')}; the work of "
+                         f"this session is on the branch {build_branch_name(self._session_id)}")
             if ws.get("test_command"):
                 lines.append(f"Test command: {ws['test_command']} (the developer and tester may run exactly this, nothing else)")
             if ws.get("allowed_commands"):

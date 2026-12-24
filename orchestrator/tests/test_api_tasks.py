@@ -176,6 +176,13 @@ async def test_list_tasks_links_the_synthesis_artifact_not_a_minority_report(liv
 
     [body] = [t for t in resp.json() if t["id"] == str(task.id)]
     assert body["output_artifact_id"] == str(synthesis.id)
+    assert body["change_status"] is None
+    async with live_sessionmaker() as db:
+        db.add(Artifact(session_id=synthesis.session_id, type="change_set", content_json={"status": "needs_you"}))
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        listed = {t["id"]: t["change_status"] for t in (await client.get("/tasks")).json()}
+    assert listed[body["id"]] == "needs_you"
 
 
 # ---------------------------------------------------------------- GET /tasks/{id}/usage-report (M6)

@@ -402,6 +402,7 @@ class TaskListOut(BaseModel):
     last_session_id: uuid.UUID | None  # archived sessions are left out here and in `status`
     session_count: int = 0  # every session, archived ones too: see GET /tasks/{id}/sessions
     output_artifact_id: uuid.UUID | None
+    change_status: str | None = None  # a Build's result: ready_to_merge or needs_you; null when the last session was no Build
     workspace: dict | None = None  # Build mode: {repo_path, base_branch, test_command}
     semantic_retrieval: bool = False
     local_fallback: dict | None = None
@@ -426,6 +427,10 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
             select(Artifact.id, Artifact.session_id).where(
                 Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s in last.values()]))
         )).all()}
+        changes = {sid: status for sid, status in (await db.execute(
+            select(Artifact.session_id, Artifact.content_json["status"].astext).where(
+                Artifact.type == "change_set", Artifact.session_id.in_([s.id for s in last.values()]))
+        )).all()}
         counts = {task_id: n for task_id, n in (await db.execute(
             select(Session.task_id, func.count()).group_by(Session.task_id))).all()}
         out = []
@@ -439,6 +444,7 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
                 last_session_id=last_session.id if last_session is not None else None,
                 session_count=counts.get(task.id, 0),
                 output_artifact_id=output_artifact_id, workspace=task.workspace,
+                change_status=changes.get(last_session.id) if last_session is not None else None,
                 semantic_retrieval=task.semantic_retrieval, local_fallback=task.local_fallback,
             ))
         return out

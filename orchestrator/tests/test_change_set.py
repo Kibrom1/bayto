@@ -112,6 +112,21 @@ def test_a_finished_build_without_a_seen_passing_run_is_not_called_ready(repo):
     assert seen["status"] == "ready_to_merge" and (seen["tests"]["command"], seen["tests"]["exit_code"]) == ("pytest -q", 0)
 
 
+def test_a_pull_request_does_not_carry_notes_that_are_only_for_the_person(repo):
+    from orchestrator.pull_request import draft
+    sid = uuid.uuid4()
+    commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")
+    git(repo, "switch", "-q", build_branch_name(sid))
+    (repo / "scratch.txt").write_text("mine")
+    cs = build_change_set(workspace={**_ws(repo), "test_command": "pytest -q"}, session_id=sid, stop_reason="build_complete",
+                          turns=[("build-tester", "You said the failure may stay.\nVERDICT: pass")],
+                          tester_calls=[{"name": "Bash", "command": "pytest -q", "exit_code": 1}])
+    assert "you had accepted it" in " ".join(cs["open_issues"]) and "scratch.txt" in " ".join(cs["open_issues"])
+    body = draft(cs)["body"]
+    assert "- The tests did not pass: `pytest -q` ended with exit code 1.\n" in body
+    assert "you had" not in body and "scratch.txt" not in body
+
+
 def test_no_branch_means_no_change_set(repo):
     assert build_change_set(workspace=_ws(repo), session_id=uuid.uuid4(), stop_reason="build_complete", turns=TURNS) is None
 
