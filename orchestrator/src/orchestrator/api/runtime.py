@@ -220,6 +220,8 @@ async def launch_runner(
             session_row = await db.get(Session, session_id)
             mode_row = await db.get(Mode, session_row.mode_id)
             task_id = session_row.task_id
+            # Only the wrap-up is left (the person ended it): no agent speaks again, so no sandbox or branch is needed.
+            winding_down = session_row.status in ("stopping", "cancelling")
             rows = (await db.execute(
                 select(SessionAgent, Agent).join(Agent, Agent.id == SessionAgent.agent_id)
                 .where(SessionAgent.session_id == session_id, SessionAgent.removed_at.is_(None))
@@ -242,7 +244,10 @@ async def launch_runner(
         session_dir.mkdir(parents=True, exist_ok=True)
         repo_path = None
         guard_file = None
-        if mode_config.floor_policy == "pipeline" and workspace and workspace.get("repo_path"):
+        if winding_down:
+            guard_file = session_dir / "git-guard.json"
+            guard_file = guard_file if guard_file.exists() else None
+        elif mode_config.floor_policy == "pipeline" and workspace and workspace.get("repo_path"):
             # Build mode: put the repository on the session's branch before the sandbox mounts it.
             repo_path = workspace["repo_path"]
             set_stage(session_id, "creating the build branch")
@@ -258,17 +263,19 @@ async def launch_runner(
             quiet = MESSAGING_DENY if getattr(sandbox_provider, "supports_streaming", False) else ()
             seats = [replace(s, tools=discussion_tools(s.tools), deny=tuple(dict.fromkeys((*s.deny, *quiet))))
                      for s in seats]
-        sandbox = await sandbox_provider.create(
-            task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
-        set_stage(session_id, "checking the claude login inside the sandbox")
-        await sandbox_provider.check_login(sandbox)
-        set_stage(session_id, "giving the session a clean team inbox")
-        await sandbox_provider.begin_session(sandbox, session_id)
-        if should_start_team(sandbox_provider):
-            set_stage(session_id, "starting the agent team in the sandbox")
-            await sandbox_provider.start_team(sandbox)
-        else:
-            log.info("session %s: turns are fresh streamed runs, so the long-lived seats are not started", session_id)
+        sandbox = None
+        if not winding_down:
+            sandbox = await sandbox_provider.create(
+                task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
+            set_stage(session_id, "checking the claude login inside the sandbox")
+            await sandbox_provider.check_login(sandbox)
+            set_stage(session_id, "giving the session a clean team inbox")
+            await sandbox_provider.begin_session(sandbox, session_id)
+            if should_start_team(sandbox_provider):
+                set_stage(session_id, "starting the agent team in the sandbox")
+                await sandbox_provider.start_team(sandbox)
+            else:
+                log.info("session %s: turns are fresh streamed runs, so the long-lived seats are not started", session_id)
         clear_stage(session_id)
 
         transport = FileTransport(session_dir)
@@ -299,19 +306,25 @@ async def launch_runner(
         )
 
         async with sessionmaker() as db:
-            row = await db.get(Session, session_id)
-            row.status = "active"
-            row.started_at = datetime.now(timezone.utc)
+            row = await db.get(Session, session_id, with_for_update=True)
+            if row.status not in _CRASHABLE:
+                # Ended or paused by the person while this was starting up: that decision stands.
+                log.info("session %s is %s, so its runner is not started", session_id, row.status)
+                return
+            if row.status not in ("stopping", "cancelling"):  # those keep their status: the runner only winds them down
+                row.status = "active"
+            row.started_at = row.started_at or datetime.now(timezone.utc)  # a relaunch is not a new start
             seat_log = []
             for seat in seats:
                 allow, deny = seat_permissions(seat)
                 seat_log.append({"role": seat.role, "name": seat.name, "model": seat.model, "allowed": allow, "denied": deny})
-            audit.emit(action="session.started", summary=f"Session started with {len(seat_log)} seats",
-                               task_id=task_id, session_id=session_id, actor="system", subject_type="session",
-                               subject_id=session_id,
-                               detail={"mode": mode_row.name, "seats": seat_log,
-                                       "workspace": (workspace or {}).get("repo_path"),
-                                       "attachments": await _attachment_names(db, task_id)})
+            if not winding_down:
+                audit.emit(action="session.started", summary=f"Session started with {len(seat_log)} seats",
+                                   task_id=task_id, session_id=session_id, actor="system", subject_type="session",
+                                   subject_id=session_id,
+                                   detail={"mode": mode_row.name, "seats": seat_log,
+                                           "workspace": (workspace or {}).get("repo_path"),
+                                           "attachments": await _attachment_names(db, task_id)})
             await db.commit()
 
         # A relaunch (Resume, or restart reconciliation) must retire the previous runtime first. Its

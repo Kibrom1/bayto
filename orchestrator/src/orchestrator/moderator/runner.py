@@ -296,6 +296,9 @@ class ModeratorRunner:
                 # Synthesizer at all -- the one stop trigger that doesn't wrap up via _finish.
                 await self._end_without_synthesis("user_stop")
                 return RunOnceResult(stopped=True, reason=STATUS_CANCELLING)
+            if status in (STATUS_FINISHED, "failed", "orphaned"):
+                # Another runner of this session already ended it: a second write-up would duplicate its artifacts.
+                return RunOnceResult(stopped=True, reason=status)
             if status != STATUS_ACTIVE:
                 # Genuinely external ("user-ends-it"): something already moved this session to
                 # a stopping/terminal value this runner didn't itself just set (M2.8's
@@ -306,7 +309,9 @@ class ModeratorRunner:
                 return RunOnceResult(stopped=True, reason="external-status-change")
 
             pending_grant = await self._pending_grant()
-            if pending_grant is not None:
+            # A seat muted or removed since then does not get its turn back: a seat that could not run would otherwise
+            # be asked again on every Resume, however often the person removed it.
+            if pending_grant is not None and pending_grant not in view.muted:
                 # M2.9: an assignment was durably sent (a Message row) but never got a
                 # response -- the process may have died between send() succeeding and either
                 # wake_role() being called or the response landing. Checked UNCONDITIONALLY
@@ -349,6 +354,10 @@ class ModeratorRunner:
                 if late_joiner is not None:
                     await self._handle_grant(view, Grant(participant=late_joiner, reason="opening"))
                     return RunOnceResult(stopped=False)
+
+            if self._mode.floor_policy == "round-robin" and view.seat_order and set(view.seat_order) <= view.muted:
+                await self._escalate_to_human(view, "every agent is muted or removed. Unmute or add one, then Resume")
+                return RunOnceResult(stopped=True, reason=STATUS_NEEDS_HUMAN)
 
             raised = await self._collect_hand_raises(view) if self._mode.floor_policy == "raise-hand" else []
             decision = self._policy.next(view, raised)
@@ -677,15 +686,19 @@ class ModeratorRunner:
             )
         return None if answered else participant
 
+    async def _sync_mirror(self, before: str) -> None:
+        """A note the human sent a moment ago may still be only in the message log; the mirror polls on a timer."""
+        if self._mirror_sync is None:
+            return
+        try:
+            await self._mirror_sync()
+        except Exception:
+            log.exception("session %s: mirror sync before %s failed; continuing", self._session_id, before)
+
     async def _handle_grant(self, view: ConversationView, decision: Grant) -> None:
         participant = decision.participant
         self._retry_note = _RETRY_NOTES.get(decision.reason or "")
-        if self._mirror_sync is not None:
-            # A note the human sent a moment ago may still be only in the message log; the mirror polls on a timer.
-            try:
-                await self._mirror_sync()
-            except Exception:
-                log.exception("session %s: mirror sync before a grant failed; continuing", self._session_id)
+        await self._sync_mirror("a grant")
         self._grant_seat = participant
         self._grant_notes = await self._human_notes_for(participant)
         context = await self._build_context(view)
@@ -698,7 +711,13 @@ class ModeratorRunner:
         re-wake. wake_role() is a notification poke, not a stateful "exactly one wake
         credit" mechanism: notifying an already-attentive participant a second time is
         harmless, so always re-waking here (at-least-once delivery against an idempotent
-        receiver) is correct whether this is a real restart or an ordinary retry."""
+        receiver) is correct whether this is a real restart or an ordinary retry.
+
+        A streamed turn builds its prompt again, so this grant needs its seat and its human notes like a new one:
+        what the person wrote while the session was paused is usually the reason they resumed it."""
+        await self._sync_mirror("a resumed grant")
+        self._grant_seat = participant
+        self._grant_notes = await self._human_notes_for(participant, resumed=True)
         await self._wake_await_and_record(view, participant)
 
     async def _wake_await_and_record(self, view: ConversationView, participant: str) -> None:
@@ -1176,20 +1195,22 @@ class ModeratorRunner:
         parts = [task.title, task.brief or "", task.success_criteria or "", summary or "", *(agent or ())]
         return " ".join(p for p in parts if p)
 
-    async def _human_notes_for(self, participant: str) -> str:
+    async def _human_notes_for(self, participant: str, *, resumed: bool = False) -> str:
         """What the human said since `participant` was last given the floor, as a prompt block ('' if nothing).
 
         Stateless on purpose: the anchor is the participant's own latest assignment, so a retried turn
         sees the same notes again, a note sent while the participant is mid-turn shows up on its next
         turn, and a resumed session needs no saved state. Computed once per grant (a streamed turn builds
-        its prompt a second time, after the assignment exists). The mirror is synced
+        its prompt a second time, after the assignment exists). A resumed grant's own assignment was already
+        sent, so its anchor is the one before it. The mirror is synced
         first (`mirror_sync`), so a note sent only a moment before the grant is not missed."""
         async with self._sessionmaker() as session:
             anchor = await session.scalar(
-                select(func.max(MessageRow.seq)).where(
+                select(MessageRow.seq).where(
                     MessageRow.session_id == self._session_id,
                     MessageRow.kind == "assignment",
-                    participant == any_(MessageRow.to)))
+                    participant == any_(MessageRow.to))
+                .order_by(MessageRow.seq.desc()).offset(1 if resumed else 0).limit(1))
             rows = (await session.execute(
                 select(MessageRow).where(
                     MessageRow.session_id == self._session_id,
@@ -1365,7 +1386,10 @@ class ModeratorRunner:
                 next_seq = (await session.scalar(
                     select(func.coalesce(func.max(Turn.seq), 0)).where(Turn.session_id == self._session_id)
                 )) + 1
-                round_ = self._round_for_grant(view.round, participant, view.seat_order)
+                spoke_this_round = bool(await session.scalar(
+                    select(func.count(Turn.id)).where(Turn.session_id == self._session_id, Turn.round == view.round,
+                                                      Turn.speaker_id == agent_id)))
+                round_ = self._round_for_grant(view.round, spoke_this_round)
                 turn = Turn(
                     session_id=self._session_id, seq=next_seq, speaker_id=agent_id, round=round_,
                     content=envelope_data.get("body", ""), tool_calls_json=meta.get("tool_calls"),
@@ -1466,16 +1490,15 @@ class ModeratorRunner:
             else:
                 log.info("session %s: all phases complete", self._session_id)
 
-    def _round_for_grant(self, last_round: int, participant: str, seat_order: list[str]) -> int:
+    def _round_for_grant(self, last_round: int, spoke_this_round: bool) -> int:
         """Round semantics differ by policy (the architect's instruction: let each
         FloorPolicy's projection define its own round counter rather than force one
         universal definition). round-robin: a new round is one full seat-rotation lap,
-        i.e. whenever the granted participant is seat_order[0] again (and it's not the
-        very first grant). raise-hand: one grant cycle = one round."""
+        i.e. whenever the granted participant already spoke in the current one. (Tying it
+        to seat_order[0] meant that muting that seat stopped the count, and max_rounds
+        never ended the session.) raise-hand: one grant cycle = one round."""
         if self._mode.floor_policy == "round-robin":
-            if seat_order and participant == seat_order[0] and last_round > 0:
-                return last_round + 1
-            return max(last_round, 1)
+            return last_round + 1 if spoke_this_round else max(last_round, 1)
         return last_round + 1
 
     # ---------------------------------------------------------------- rolling summary
@@ -1491,7 +1514,12 @@ class ModeratorRunner:
             if not new_turns:
                 return
             summaries = [await self._to_turn_summary(session, t) for t in new_turns]
-            result = await self._summarizer.summarize(self._session_id, row.rolling_summary, summaries)
+            try:
+                result = await self._summarizer.summarize(self._session_id, row.rolling_summary, summaries)
+            except Exception:
+                # The turns stay unsummarized, so the next call covers them; agents also see the recent turns in full.
+                log.exception("session %s: the rolling summary failed; continuing without it", self._session_id)
+                return
             row.rolling_summary = result.summary
             row.rolling_summary_through_seq = new_turns[-1].seq
             row.stale_argument_count = 0 if result.has_new_argument else row.stale_argument_count + 1
@@ -1541,10 +1569,18 @@ class ModeratorRunner:
             if task_text:  # so the artifact answers the task, in the output type that was asked for
                 hint = f"{hint}\n\n{task_text}" if hint else task_text
             extra = {"model": row.synthesis_model} if row.synthesis_model else {}  # the session's own writer, if set
-            result = await self._synthesizer.synthesize(
-                view, row.rolling_summary or "", all_turns,
-                synthesis_prompt_hint=hint, **extra,
-            )
+            try:
+                result = await self._synthesizer.synthesize(
+                    view, row.rolling_summary or "", all_turns,
+                    synthesis_prompt_hint=hint, **extra,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Failing the session here threw away finished work: a Build could not even show its change set.
+                log.exception("session %s: the final synthesis failed", self._session_id)
+                again = ("End it again" if reason == "external-status-change" else "Resume") + " to try once more"
+                await self._escalate_to_human(view, f"the session is over, but its agent could not write the final summary "
+                                                    f"({type(exc).__name__}: {str(exc)[:300]}). {again}")
+                return
 
             session.add(Artifact(session_id=self._session_id, type="synthesis",
                                   content_json=result.content_json, source_turn_ids=result.source_turn_ids))
