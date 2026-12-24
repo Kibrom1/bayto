@@ -43,6 +43,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 from pathlib import Path
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -57,7 +58,7 @@ from ..conversation import OrchestratorConversation
 from .. import auto_resume
 from .. import local_fallback as lf
 from ..limits import LimitHit, detect_limit_in_text
-from .. import audit
+from .. import audit, spend
 from ..attachment_prompt import PROMPT_BUDGET_CHARS, visible_to
 from ..attachment_report import attachment_report
 from ..semantic import semantic_scores
@@ -590,9 +591,27 @@ class ModeratorRunner:
 
     # ---------------------------------------------------------------- hand-raise collection
 
+    @asynccontextmanager
+    async def _counting(self):
+        """Adds what the moderator's own model call used to the session's ledger, also when the call failed: it was
+        paid for. Without this the dollar cap covered only the seats' turns."""
+        with spend.collect() as spent:
+            try:
+                yield
+            finally:
+                if spent.tokens_in or spent.tokens_out or spent.cost:
+                    try:
+                        async with self._sessionmaker() as session:
+                            session.add(UsageLedger(session_id=self._session_id, turn_id=None, tokens_in=spent.tokens_in,
+                                                    tokens_out=spent.tokens_out, cost=spent.cost))
+                            await session.commit()
+                    except Exception:  # noqa: BLE001 - bookkeeping must not fail the session
+                        log.exception("session %s: could not record a moderator call", self._session_id)
+
     async def _collect_hand_raises(self, view: ConversationView) -> list[HandRaise]:
         personas = await self._current_personas(view.muted)
-        scored = await self._scorer.score(view, personas)
+        async with self._counting():
+            scored = await self._scorer.score(view, personas)
         self_reported = await self._self_reported_hand_raises()
         interjected = await self._interjected_addressed_hand_raises()
         merged: dict[str, HandRaise] = {h.participant: h for h in scored}
@@ -1526,7 +1545,8 @@ class ModeratorRunner:
                 return
             summaries = [await self._to_turn_summary(session, t) for t in new_turns]
             try:
-                result = await self._summarizer.summarize(self._session_id, row.rolling_summary, summaries)
+                async with self._counting():
+                    result = await self._summarizer.summarize(self._session_id, row.rolling_summary, summaries)
             except Exception:
                 # The turns stay unsummarized, so the next call covers them; agents also see the recent turns in full.
                 log.exception("session %s: the rolling summary failed; continuing without it", self._session_id)
@@ -1581,10 +1601,11 @@ class ModeratorRunner:
                 hint = f"{hint}\n\n{task_text}" if hint else task_text
             extra = {"model": row.synthesis_model} if row.synthesis_model else {}  # the session's own writer, if set
             try:
-                result = await self._synthesizer.synthesize(
-                    view, row.rolling_summary or "", all_turns,
-                    synthesis_prompt_hint=hint, **extra,
-                )
+                async with self._counting():
+                    result = await self._synthesizer.synthesize(
+                        view, row.rolling_summary or "", all_turns,
+                        synthesis_prompt_hint=hint, **extra,
+                    )
             except Exception as exc:  # noqa: BLE001
                 # Failing the session here threw away finished work: a Build could not even show its change set.
                 log.exception("session %s: the final synthesis failed", self._session_id)

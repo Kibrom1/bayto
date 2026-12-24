@@ -491,7 +491,7 @@ export function BaytoRoom() {
             </div>
           </div>
           <div className="jump-wrap" role="status" aria-live="polite">
-            {!atBottom && (
+            {!atBottom && sendBlocked !== 'ended' && (
               <button type="button" className="btn primary jump" onClick={() => { endRef.current?.scrollIntoView({ block: 'end' }); setAtBottom(true) }}>
                 {newTurns > 0 ? `${newTurns} new ${newTurns === 1 ? 'turn' : 'turns'}` : 'Jump to latest'}
               </button>
