@@ -129,8 +129,8 @@ async def build_record(sessionmaker: async_sessionmaker, session_id: uuid.UUID) 
                         (("\n\n**Success criteria:**\n\n" + _fence(task.success_criteria)) if task and task.success_criteria else "")))
 
     if sess.follow_up:
-        out.append(_section("Follow-up question", _fence(sess.follow_up["question"]) +
-                            f"\n\nAbout the answer of session {sess.follow_up['session_id']}. This record is only about that question."))
+        out.append(_section("Follow-up", _fence(sess.follow_up["question"]) +
+                            f"\n\nFollows on from session {sess.follow_up['session_id']}. This record is only about this request."))
 
     stop = sess.stop_reason
     out.append(_section("Session", "\n".join([

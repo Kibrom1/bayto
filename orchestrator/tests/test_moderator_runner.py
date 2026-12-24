@@ -1124,6 +1124,23 @@ async def test_build_turn_prompt_carries_the_task_workspace_and_the_verdict_cont
     assert "VERDICT: <word>" in prompt
 
 
+async def test_a_build_asked_for_a_further_change_is_told_to_keep_the_earlier_work(tmp_path, live_sessionmaker):
+    session_id, runner, _ = await _build_session(live_sessionmaker, tmp_path, {})
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, session_id)
+        first = Session(task_id=row.task_id, mode_id=row.mode_id, status="finished")
+        db.add(first)
+        await db.flush()
+        db.add(Artifact(session_id=first.id, type="synthesis", content_json={"built": "slug() drops accents"}))
+        row.follow_up = {"question": "Handle ß too.", "session_id": str(first.id)}
+        await db.commit()
+
+    prompt = await runner._build_context(await runner._build_view())
+
+    assert "further change: Handle ß too." in prompt and "already has the earlier build's work" in prompt
+    assert prompt.count("slug() drops accents") == 1  # in the task text, not again as an earlier synthesis
+
+
 async def test_build_pipeline_sends_a_bare_pass_back_and_tells_the_tester_why(tmp_path, live_sessionmaker):
     from orchestrator.floor import PipelineFloorPolicy
 

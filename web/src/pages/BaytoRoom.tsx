@@ -116,7 +116,7 @@ function MoreBudget({ spent, cap, onContinue }: { spent: number; cap: number | n
   )
 }
 
-function FollowUp({ onAsk }: { onAsk: (question: string) => Promise<void> }) {
+function FollowUp({ build, onAsk }: { build: boolean; onAsk: (question: string) => Promise<void> }) {
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
   async function ask() {
@@ -127,7 +127,8 @@ function FollowUp({ onAsk }: { onAsk: (question: string) => Promise<void> }) {
   }
   return (
     <form className="follow-up" onSubmit={(e) => { e.preventDefault(); void ask() }}>
-      <textarea aria-label="Ask this team a follow-up question" rows={1} value={question} placeholder="Ask this team about its answer…"
+      <textarea aria-label={build ? 'Ask this team for a further change' : 'Ask this team a follow-up question'} rows={1} value={question}
+        placeholder={build ? 'Ask for a further change on top of this branch…' : 'Ask this team about its answer…'}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask() } }} />
       <button type="submit" className="btn primary" disabled={busy || !question.trim()}>Ask</button>
@@ -355,8 +356,8 @@ function Room({ sessionId }: { sessionId?: string }) {
   // A paused session still accepts a message: it waits in the log and the agents see it after Resume.
   const canType = canSend || paused
   const sendBlocked = finished ? 'ended' : paused ? 'paused' : canSend ? null : 'starting'
-  // A Build's result is a branch, not an answer to discuss.
-  const canAsk = status === 'finished' && !!modeName && modeName !== 'build' && !session.archived_at
+  const isBuild = modeName === 'build' // its result is a branch: people ask it for a further change, not a question
+  const canAsk = status === 'finished' && !!modeName && !session.archived_at
   const costCap: number | null = session.budget?.dollars ?? session.budget?.max_cost ?? null
   // Out of budget, not out of ideas: the same session can carry on from its last turn.
   const moreBudget = !session.archived_at && (
@@ -435,8 +436,8 @@ function Room({ sessionId }: { sessionId?: string }) {
 
       {session.follow_up && (
         <div className="notice follow-up-of">
-          <strong>Follow-up question:</strong> {session.follow_up.question}{' '}
-          <Link to={`/room/${session.follow_up.session_id}`}>See the earlier answer</Link>
+          <strong>{isBuild ? 'Further change:' : 'Follow-up question:'}</strong> {session.follow_up.question}{' '}
+          <Link to={`/room/${session.follow_up.session_id}`}>{isBuild ? 'See the earlier build' : 'See the earlier answer'}</Link>
         </div>
       )}
       {confirmDelete && (
@@ -582,7 +583,7 @@ function Room({ sessionId }: { sessionId?: string }) {
 
           {sendBlocked === 'ended' ? (
             <div className="ended-bar">
-              {canAsk ? <FollowUp onAsk={continueWithSameTeam} /> : <span>Session ended.</span>}
+              {canAsk ? <FollowUp build={isBuild} onAsk={continueWithSameTeam} /> : <span>Session ended.</span>}
               <Link className={`btn${canAsk ? '' : ' primary'}`} to={`/setup/${session.task_id}`}>Start a new session</Link>
               <button type="button" className="btn" aria-label="Export decision record" onClick={() => run(() => exportSession(sessionId!), 'Decision record downloaded')}>Export</button>
             </div>

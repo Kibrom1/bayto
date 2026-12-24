@@ -230,8 +230,9 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
                            sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> SessionCreateResponse:
     """A new session with the same mode, team and budget, for a discussion that was interrupted (the app restarted)
     or failed, or for a question about the answer of a finished one. The old session's summary reaches the new one as
-    earlier context on the task; with a question, its answer does too. Build sessions are refused: their sandbox and
-    branch are not something to pick up blind."""
+    earlier context on the task; with a question, its answer does too. For a finished Build the "question" is a further
+    change: the new session's branch starts from the earlier one's. An interrupted or failed Build is refused: a
+    half-done branch is not something to pick up blind."""
     async with sessionmaker() as db:
         old = await db.get(Session, session_id)
         if old is None:
@@ -243,9 +244,10 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
             raise HTTPException(409, detail=_error("invalid_transition",
                                                     f"only an interrupted or failed session can be continued (this one is {old.status})"))
         mode_row = await db.get(Mode, old.mode_id)
-        if mode_row is not None and mode_row.name == "build":
+        build = mode_row is not None and mode_row.name == "build"
+        if build and req is None:
             raise HTTPException(409, detail=_error("build_not_continuable",
-                                                    "a Build session can't be continued; start a new one from the task"))
+                                                    "an interrupted Build can't be continued; start a new one from the task"))
         await _refuse_if_task_busy(db, old)
         seats = (await db.execute(select(SessionAgent).where(SessionAgent.session_id == session_id,
                                                               SessionAgent.removed_at.is_(None))
@@ -265,9 +267,13 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
                                 isolation=sa.isolation)
             db.add(copy)
             out.append(copy)
+        if build and len(out) < len(seats):
+            raise HTTPException(422, detail=_error("build_roles_required", "one of this Build's agents is no longer available; "
+                                                    "start a new Build from the task", "roster"))
         if len(out) < 2:
             raise HTTPException(422, detail=_error("roster_too_small", "fewer than two of its agents are still available"))
-        audit.emit(action="session.continued", summary=f"Asked {len(out)} agents a follow-up question" if req
+        audit.emit(action="session.continued", summary="Asked the Build team for a further change" if build
+                   else f"Asked {len(out)} agents a follow-up question" if req
                    else f"Continued an interrupted session with {len(out)} agents",
                    task_id=old.task_id, session_id=new.id, subject_type="session", subject_id=new.id,
                    detail={"from_session": str(session_id), "from_status": old.status})

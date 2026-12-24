@@ -1248,11 +1248,18 @@ class ModeratorRunner:
                     select(Artifact).where(Artifact.session_id == uuid.UUID(row.follow_up["session_id"]),
                                                         Artifact.type == "synthesis").limit(1))
             if answer and answer.content:
-                lines.append("The team already worked on this task and gave this answer:\n<earlier_answer>\n"
+                lines.append("The team already worked on this task and " + ("wrote this about its build" if self._pipeline
+                                                                           else "gave this answer") + ":\n<earlier_answer>\n"
                              f"{synthesis_text(answer.content)[:FOLLOW_UP_ANSWER_CHARS]}\n</earlier_answer>")
-            lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
-                         "about that question. Answer it directly. Do not go through the whole task again, and say so "
-                         "if the question shows that the earlier answer was wrong.")
+            if self._pipeline:
+                lines.append(f"The person now asks for this further change: {row.follow_up['question']}\nThis session is "
+                             "only about that change. The branch already has the earlier build's work, so read the files "
+                             "as they are now, keep what is there and do not build it again. Plan, test and review the "
+                             "new change; the diff against the base branch shows the earlier work as well.")
+            else:
+                lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
+                             "about that question. Answer it directly. Do not go through the whole task again, and say so "
+                             "if the question shows that the earlier answer was wrong.")
         ws = task.workspace or {}
         if ws and not self._pipeline:
             lines.append("The project is a git repository. If you have file tools, it is your working directory: read "
@@ -1388,8 +1395,9 @@ class ModeratorRunner:
                 # (the rolling summary alone drops the decision and the dissent).
                 rows = (await session.execute(
                     select(Artifact.content_json, SessionRow.follow_up).join(SessionRow, SessionRow.id == Artifact.session_id)
-                    .where(SessionRow.task_id == row.task_id, SessionRow.id != self._session_id,
-                           SessionRow.archived_at.is_(None), Artifact.type == "synthesis")
+                    .where(SessionRow.task_id == row.task_id, SessionRow.archived_at.is_(None), Artifact.type == "synthesis",
+                           # the write-up of the build this one changes is already in the task text
+                           SessionRow.id.not_in([self._session_id, *([uuid.UUID(row.follow_up["session_id"])] if row.follow_up else [])]))
                     .order_by(SessionRow.started_at.desc().nulls_last())
                 )).all()
                 # The answer to a follow-up question is only about that question: go back to the one about the task.
