@@ -271,6 +271,7 @@ async def launch_runner(
             session_row = await db.get(Session, session_id)
             mode_row = await db.get(Mode, session_row.mode_id)
             task_id = session_row.task_id
+            follow_up = session_row.follow_up
             # Only the wrap-up is left (the person ended it): no agent speaks again, so no sandbox or branch is needed.
             winding_down = session_row.status in ("stopping", "cancelling")
             workspace = (await db.get(Task, task_id)).workspace
@@ -295,7 +296,8 @@ async def launch_runner(
             guard_file = session_dir / "git-guard.json"
             await asyncio.to_thread(restore_before_resume, repo_path, guard_file)
             await asyncio.to_thread(prepare_branch, repo_path, workspace.get("base_branch") or "main",
-                                    build_branch_name(session_id))
+                                    build_branch_name(session_id),
+                                    earlier=build_branch_name(follow_up["session_id"]) if follow_up else None)
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
             set_stage(session_id, "creating the sandbox")
         elif mode_config.floor_policy != "pipeline":

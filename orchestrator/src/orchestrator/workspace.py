@@ -33,6 +33,14 @@ class WorkspaceReport:
     dirty_files: list[str] = field(default_factory=list)
 
 
+# What running tests leaves behind in a repository that does not ignore it. Never part of a change.
+_LEFTOVERS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", ".coverage", ".DS_Store"})
+
+
+def _leftover(path: str) -> bool:
+    return not _LEFTOVERS.isdisjoint(path.strip('"').split("/"))
+
+
 def _git(repo: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT, env=child_env())
 
@@ -64,7 +72,8 @@ def preflight_workspace(repo_path: str, base_branch: str) -> WorkspaceReport:
         rep.current_branch = head.stdout.strip() or None
         status = _git(repo_path, "status", "--porcelain")
         if status.returncode == 0:
-            rep.dirty_files = [ln[3:] for ln in status.stdout.splitlines()][:50]
+            # A cache left by the last test run is not work that a branch switch could lose.
+            rep.dirty_files = [ln[3:] for ln in status.stdout.splitlines() if ln[:2] != "??" or not _leftover(ln[3:])][:50]
             rep.dirty = bool(rep.dirty_files)
     except FileNotFoundError:
         return problem("git_missing", "git is not installed on this machine.")
@@ -111,10 +120,6 @@ def collect_branch_changes(repo_path: str, base_branch: str, branch: str, *, max
             "diff_stat": stat.stdout.strip()}
 
 
-# What running tests leaves behind in a repository that does not ignore it. Never part of a change.
-_LEFTOVERS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", ".coverage", ".DS_Store"})
-
-
 def uncommitted_on(repo_path: str, branch: str) -> tuple[list[str], list[str]]:
     """(changed tracked files, new files) not committed in the working tree, while `branch` is the one checked out.
     On any other branch the edits are not the team's, so nothing is reported."""
@@ -126,7 +131,7 @@ def uncommitted_on(repo_path: str, branch: str) -> tuple[list[str], list[str]]:
         return [], []
     items = [i for i in out.stdout.split("\0") if i] if out.returncode == 0 else []
     new = [i[3:] for i in items if i[:2] == "??"]
-    return [i[3:] for i in items if i[:2] != "??"], [p for p in new if not _LEFTOVERS.intersection(p.split("/"))]
+    return [i[3:] for i in items if i[:2] != "??"], [p for p in new if not _leftover(p)]
 
 
 class WorkspaceError(RuntimeError):
@@ -144,9 +149,20 @@ def discussion_repo(workspace: dict | None) -> str | None:
     return path or None
 
 
-def prepare_branch(repo_path: str, base_branch: str, branch: str) -> bool:
+def _start_point(repo_path: str, base_branch: str, earlier: str | None) -> str:
+    """Where a new Build branch starts: the earlier Build's branch when this one asks for a change to it, unless that
+    branch is gone or already merged. Then the base branch has its work, and newer work besides."""
+    ref = f"refs/heads/{earlier}"
+    if not earlier or _git(repo_path, "rev-parse", "--verify", "--quiet", ref).returncode != 0:
+        return base_branch
+    merged = _git(repo_path, "merge-base", "--is-ancestor", ref, f"refs/heads/{base_branch}").returncode == 0
+    return base_branch if merged else earlier
+
+
+def prepare_branch(repo_path: str, base_branch: str, branch: str, *, earlier: str | None = None) -> bool:
     """Put the repository on `branch`, ready for the sandbox to mount (B2). Returns True when the branch
-    was created from `base_branch`, False when it already existed (a resumed session).
+    was created from `base_branch` (or from the `earlier` Build it changes), False when it already existed (a resumed
+    session).
 
     The sandbox mounts the real repository folder, so the branch has to be checked out there; a
     separate git worktree would not work, because its .git file points outside the mount. That is
@@ -163,7 +179,7 @@ def prepare_branch(repo_path: str, base_branch: str, branch: str) -> bool:
         raise WorkspaceError(
             f"The repository has uncommitted changes ({shown}). Commit or stash them, then start the session again.")
     exists = _git(repo_path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
-    cmd = ("switch", branch) if exists else ("switch", "-c", branch, base_branch)
+    cmd = ("switch", branch) if exists else ("switch", "-c", branch, _start_point(repo_path, base_branch, earlier))
     out = _git(repo_path, *cmd)
     if out.returncode != 0:
         raise WorkspaceError(f"git could not switch to {branch}: {out.stderr.strip()[:300]}")

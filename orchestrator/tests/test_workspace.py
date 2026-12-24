@@ -156,6 +156,34 @@ def test_prepare_branch_refuses_a_dirty_tree_and_leaves_it_alone(repo):
     assert _head(repo) == "main" and (repo / "a.txt").read_text() == "edited"
 
 
+def test_a_cache_left_by_the_last_test_run_does_not_block_the_next_build(repo):
+    """Every second Build in a Python repository without a .gitignore was refused for "uncommitted changes"."""
+    (repo / "pkg" / "__pycache__").mkdir(parents=True)
+    (repo / "pkg" / "__pycache__" / "a.pyc").write_text("x")
+    (repo / "pkg" / "a.py").write_text("x = 1\n")
+    _git(repo, "add", "pkg/a.py"); _git(repo, "commit", "-m", "pkg")
+    assert prepare_branch(str(repo), "main", "bayto/build-abcd1234") is True
+    _git(repo, "switch", "main")
+    (repo / "notes.txt").write_text("mine")
+    with pytest.raises(WorkspaceError, match="notes.txt"):
+        prepare_branch(str(repo), "main", "bayto/build-22222222")
+
+
+def test_a_further_change_starts_from_the_earlier_builds_branch(repo):
+    prepare_branch(str(repo), "main", "bayto/build-11111111")
+    (repo / "new.txt").write_text("first build")
+    _git(repo, "add", "new.txt"); _git(repo, "commit", "-m", "first")
+    prepare_branch(str(repo), "main", "bayto/build-22222222", earlier="bayto/build-11111111")
+    assert _head(repo) == "bayto/build-22222222" and (repo / "new.txt").exists()
+    # Once merged, the base branch has that work and maybe newer work: start there. The same when the branch is gone.
+    _git(repo, "switch", "main"); _git(repo, "merge", "bayto/build-11111111")
+    (repo / "later.txt").write_text("later"); _git(repo, "add", "later.txt"); _git(repo, "commit", "-m", "later")
+    prepare_branch(str(repo), "main", "bayto/build-33333333", earlier="bayto/build-11111111")
+    assert (repo / "new.txt").exists() and (repo / "later.txt").exists()
+    prepare_branch(str(repo), "main", "bayto/build-44444444", earlier="bayto/build-99999999")
+    assert (repo / "later.txt").exists()
+
+
 def test_resuming_on_the_build_branch_keeps_the_teams_unfinished_edits(repo):
     prepare_branch(str(repo), "main", "bayto/build-abcd1234")
     (repo / "a.txt").write_text("half done")  # paused in the middle of the developer's turn

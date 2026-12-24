@@ -1158,6 +1158,30 @@ async def test_a_finished_team_can_be_asked_a_follow_up_question(client, live_se
 BUILD_FOUR = ("build-architect", "build-developer", "build-tester", "build-reviewer")
 
 
+async def test_a_finished_build_can_be_asked_for_a_further_change_but_an_interrupted_one_is_not_continued(client, live_sessionmaker):
+    task_id, mode_id, agent_ids = await _seed(live_sessionmaker, mode_name="build", roles=BUILD_FOUR)
+    async with live_sessionmaker() as db:
+        old = Session(task_id=task_id, mode_id=mode_id, status="orphaned", budget={"max_cost": 2.0})
+        db.add(old)
+        await db.flush()
+        for i, a in enumerate(agent_ids):
+            db.add(SessionAgent(session_id=old.id, agent_id=a, agent_version="1", seat_order=i))
+        await db.commit()
+        old_id = str(old.id)
+    assert (await client.post(f"/sessions/{old_id}/continue")).json()["detail"]["error"]["code"] == "build_not_continuable"
+    async with live_sessionmaker() as db:
+        (await db.get(Session, uuid.UUID(old_id))).status = "finished"
+        await db.commit()
+    made = await client.post(f"/sessions/{old_id}/continue", json={"question": "Handle ß too."})
+    assert made.status_code == 201, made.text
+    assert [sa["agent_id"] for sa in made.json()["session_agents"]] == [str(a) for a in agent_ids]
+    async with live_sessionmaker() as db:
+        (await db.get(Agent, agent_ids[2])).archived_at = datetime.now(timezone.utc)
+        await db.commit()
+    short = await client.post(f"/sessions/{old_id}/continue", json={"question": "And æ."})
+    assert short.status_code == 422 and short.json()["detail"]["error"]["code"] == "build_roles_required"
+
+
 async def test_a_build_session_needs_a_test_command(client, live_sessionmaker, monkeypatch):
     monkeypatch.setattr("orchestrator.api.sessions.resolve_mode", lambda name: None)  # no build.yaml in the fixtures
     task_id, mode_id, agent_ids = await _seed(live_sessionmaker, mode_name="build", roles=BUILD_FOUR)
