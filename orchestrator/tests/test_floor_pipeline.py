@@ -161,4 +161,5 @@ def test_a_human_answer_does_not_change_a_routable_verdict():
 
 def test_a_blocked_seat_gets_a_message_about_how_permissions_work():
     d = nxt(view("qa-tester", "blocked"))
-    assert isinstance(d, AskHuman) and "test command" in d.reason and "new session" in d.reason
+    assert isinstance(d, AskHuman) and "press Resume" in d.reason and "Other allowed commands" in d.reason
+    assert not d.reason.endswith(".")  # the transcript note adds its own full stop

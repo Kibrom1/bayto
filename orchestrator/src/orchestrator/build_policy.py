@@ -122,7 +122,8 @@ def permission_summary(workspace: dict | None) -> list[dict]:
          "Reads the diff. No shell beyond git read commands."),
     ):
         allow, _deny = build_seat_tools(role, base, workspace)
-        shell = [r[len("Bash("):-len(":*)")] for r in allow if r.startswith("Bash(")]
+        shell = [r[len("Bash("):-len(":*)")] for r in allow
+                 if r.startswith("Bash(") and not r.startswith(_REPO_GIT)]  # the same commands, spelled longer
         rows.append({"role": role, "can_run": shell, "note": note,
                      "can_run_tests": any(not r.startswith("git ") for r in shell)})
     return rows
@@ -137,6 +138,17 @@ def command_rules(command: str | None, extra: list[str] | None = None) -> list[s
                 if rule not in rules:
                     rules.append(rule)
     return rules
+
+
+# The task's repository inside every sandbox. A turn already starts there, but a model often spells the folder out.
+SANDBOX_REPO = "/home/agent/work/app"
+_REPO_GIT = f"Bash(git -C {SANDBOX_REPO} "
+
+
+def _with_repo_path(rules: list[str]) -> list[str]:
+    """The same git commands written as `git -C <the task's repository> ...`. Only that exact folder and only the
+    subcommands the seat already has: a plain `git -C` rule would reach any folder and any subcommand, push included."""
+    return [_REPO_GIT + r[len("Bash(git "):] for r in rules if r.startswith("Bash(git ")]
 
 
 _CHANGES_THINGS = ("Bash", "Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -154,7 +166,7 @@ def build_seat_tools(role: str, base_tools: tuple[str, ...] | list[str],
     """(allowed tools, denied tools) for a seat. Non-Build roles are returned unchanged."""
     if role not in BUILD_ROLES:
         return tuple(base_tools), ()
-    allow = list(base_tools)
+    allow = [*base_tools, *_with_repo_path(list(base_tools))]
     if role in RUNS_TESTS:
         # The tester runs the test command and nothing else; the developer also gets the extra commands
         # (a linter, a setup step). A seat that only checks should not be able to change the environment.

@@ -1,5 +1,5 @@
 import { NotFound } from './NotFound'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   createSession,
@@ -105,8 +105,11 @@ export function SessionSetup() {
   const [taskMissing, setTaskMissing] = useState(false)
   const [task, setTask] = useState<Task | null>(null)
   const [ws, setWs] = useState<WorkspaceDraft>(EMPTY_WORKSPACE) // for a task that has no repository yet
+  const taskLookup = useRef<Promise<Task | null>>(Promise.resolve(null)) // the mode picked first depends on the task
   useEffect(() => {
-    listTasks()
+    const lookup = listTasks()
+    taskLookup.current = lookup.then((ts) => (Array.isArray(ts) ? ts.find((t) => t.id === taskId) ?? null : null)).catch(() => null)
+    lookup
       .then((ts) => {
         if (!Array.isArray(ts)) return
         const found = ts.find((t) => t.id === taskId)
@@ -128,13 +131,13 @@ export function SessionSetup() {
   useEffect(() => { getModels().then(setCatalog).catch(() => {}) }, [])
 
   useEffect(() => {
-    Promise.all([getModes(), getAgentTemplates()])
-      .then(([m, t]) => {
+    Promise.all([getModes(), getAgentTemplates(), taskLookup.current])
+      .then(([m, t, forTask]) => {
         setModes(m)
         setTemplates(t)
         if (m.length === 1) setModeId(m[0].id)
-        // "Continue as Build" links here with ?mode=build
-        const wanted = search.get('mode')
+        // "Continue as Build" links here with ?mode=build. A task that was given a repository to change starts on Build too.
+        const wanted = search.get('mode') ?? (forTask?.workspace ? 'build' : null)
         const pick = wanted && m.find((x: Mode) => x.name === wanted)
         if (pick) chooseModeFrom(pick, t)
         else if (m.length > 1) {
@@ -414,8 +417,10 @@ export function SessionSetup() {
                       </select>
                     )}
                     </span>
-                    <button type="button" className="btn ghost sm" aria-label={`Move ${t.name} up`} disabled={i === 0} onClick={() => move(t.id, -1)}>↑</button>
-                    <button type="button" className="btn ghost sm" aria-label={`Move ${t.name} down`} disabled={i === roster.length - 1} onClick={() => move(t.id, 1)}>↓</button>
+                    {!isBuild && (<>{/* in a Build the pipeline decides who goes next */}
+                      <button type="button" className="btn ghost sm" aria-label={`Move ${t.name} up`} disabled={i === 0} onClick={() => move(t.id, -1)}>↑</button>
+                      <button type="button" className="btn ghost sm" aria-label={`Move ${t.name} down`} disabled={i === roster.length - 1} onClick={() => move(t.id, 1)}>↓</button>
+                    </>)}
                   </li>
                 ))}
               </ol>

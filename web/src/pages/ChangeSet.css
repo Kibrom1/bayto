@@ -22,7 +22,9 @@
 .cs-stats .plus { color: var(--ok); }
 .cs-stats .minus { color: var(--danger); }
 .cs-line { margin: 0 0 var(--space-2); display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.cs-pre { margin: 0; max-height: 14rem; overflow: auto; padding: 0.75rem 1rem; background: var(--surface-2); border-radius: var(--radius-sm); font-family: var(--mono, ui-monospace, monospace); font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cs-pre { margin: 0; max-height: 14rem; overflow: auto; padding: 0.75rem 1rem; background: var(--surface-2); border-radius: var(--radius-sm); font-size: 0.9rem; line-height: 1.5; overflow-wrap: anywhere; }
+/* Console output pasted without a code block keeps its line breaks. */
+.cs-pre p { white-space: pre-line; }
 .cs-list { margin: 0; padding-left: 1.1rem; line-height: 1.7; }
 .cs-list code, .cs-sub code, .cs-line code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.88em; }
 .cs-file-status { display: inline-block; min-width: 4.2rem; color: var(--ink-3); font-size: 0.8rem; }

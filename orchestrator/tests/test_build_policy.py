@@ -168,3 +168,24 @@ def test_build_seats_cannot_wake_their_long_lived_counterparts():
     for role in BUILD_ROLES:
         _, deny = build_seat_tools(role, ["Bash(crew:*)", "Bash(handoff:*)"], None)
         assert {"Bash(crew:*)", "Bash(crew-notify:*)", "Bash(handoff:*)"} <= set(deny)
+
+
+def test_git_with_the_repositorys_own_path_is_allowed_for_the_same_commands_only():
+    """Live, a developer wrote `git -C /home/agent/work/app add ...`, was refused, and the Build stopped."""
+    tools = {t["role"]: tuple(t["tools"]) for t in BUILD_TEMPLATES}
+    dev, _ = build_seat_tools("build-developer", tools["build-developer"], WS)
+    assert "Bash(git -C /home/agent/work/app add:*)" in dev and "Bash(git -C /home/agent/work/app commit:*)" in dev
+    rev, _ = build_seat_tools("build-reviewer", tools["build-reviewer"], WS)
+    assert "Bash(git -C /home/agent/work/app diff:*)" in rev and not any(" add:" in r or " commit:" in r for r in rev)
+    for role, base in tools.items():
+        allow, _ = build_seat_tools(role, base, WS)
+        for rule in (r for r in allow if "git -C" in r):
+            head, sub = rule.removesuffix(":*)").rsplit(" ", 1)
+            assert head == "Bash(git -C /home/agent/work/app" and f"Bash(git {sub}:*)" in base
+    # The setup page lists each command once.
+    from orchestrator.build_policy import permission_summary
+    assert not any("-C" in c for r in permission_summary(WS) for c in r["can_run"])
+
+
+def test_build_seats_are_told_they_are_already_in_the_repository():
+    assert all("already start in the repository's root folder" in t["system_prompt"] for t in BUILD_TEMPLATES)

@@ -30,7 +30,8 @@ export function sessionOps(status: string): ('start' | 'pause' | 'resume' | 'sto
 }
 
 export async function getControlState(): Promise<ControlState> {
-  const res = await fetch('/control/api/state')
+  // A panel that is still starting can hold the port without answering, so do not wait for ever.
+  const res = await fetch('/control/api/state', { signal: AbortSignal.timeout(8000) })
   if (!res.ok) throw new Error(`control panel not reachable (${res.status}). Run: python3 scripts/bayto-control.py`)
   return res.json()
 }

@@ -193,6 +193,8 @@ export function Services() {
         </div>
       )}
 
+      {!state && !error && <p className="svc-note">Looking for the control panel…</p>}
+
       {state && (
         <>
           <section className={`svc-alert ${down.length ? 'bad' : 'ok'}`} aria-label="Stack health" role="status">
@@ -296,7 +298,9 @@ export function Services() {
           <section className="svc-card" aria-label="Sessions">
             <h2>Sessions</h2>
             {sessions === null && <p className="svc-note">Loading sessions…</p>}
-            {sessions?.length === 0 && <p className="svc-note">No sessions yet. Create one from a task.</p>}
+            {sessions?.length === 0 && (
+              <p className="svc-note">{tone(state.services.orchestrator) === 'ok' ? 'No sessions yet. Create one from a task.' : 'Start the orchestrator to see its sessions.'}</p>
+            )}
             {sessions?.map((s) => (
               <div className="svc-row" key={s.id}>
                 <div className="svc-row-main">

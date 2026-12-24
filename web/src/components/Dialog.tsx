@@ -16,6 +16,9 @@ export function Modal({ label, onClose, children }: ModalProps) {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open', '') // jsdom and very old browsers
+    // React's autoFocus runs while the dialog is still hidden, and Chrome then gives the focus to a scrolling body instead
+    // of the first field, so what the person types first would be lost.
+    dialog.querySelector<HTMLElement>('[data-autofocus], input:not([type="hidden"]), textarea, select')?.focus()
     return () => {
       if (dialog.open && typeof dialog.close === 'function') dialog.close()
       if (opener?.isConnected) opener.focus()
@@ -54,7 +57,7 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel = 'Can
         <p style={{ margin: 0 }}>{message}</p>
       </div>
       <div className="modal-actions">
-        <button type="button" className="btn" autoFocus onClick={onCancel}>{cancelLabel}</button>
+        <button type="button" className="btn" autoFocus data-autofocus="" onClick={onCancel}>{cancelLabel}</button>
         <button type="button" className={`btn ${danger ? 'danger solid' : 'primary'}`} onClick={onConfirm}>{confirmLabel}</button>
       </div>
     </Modal>

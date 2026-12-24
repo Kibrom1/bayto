@@ -26,6 +26,12 @@ function stub(services: Record<string, string>) {
 const row = (title: string) => screen.getByText(title, { selector: '.svc-row-title' }).closest('.svc-row') as HTMLElement
 
 describe('Services buttons', () => {
+  it('says it is looking for the control panel instead of showing an empty page', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))) // the panel holds the port but does not answer yet
+    render(<MemoryRouter><Services /></MemoryRouter>)
+    expect(screen.getByText(/looking for the control panel/i)).toBeInTheDocument()
+  })
+
   it('offers Start for a stopped service and Restart + Stop for a running one', async () => {
     stub({ postgres: 'running', observability: 'stopped', orchestrator: 'stopped', web: 'running' })
     render(<MemoryRouter><Services /></MemoryRouter>)

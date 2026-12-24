@@ -128,13 +128,10 @@ describe('SessionSetup in Build mode', () => {
   const WS = { repo_path: '/code/app', base_branch: 'main', test_command: 'npm test' }
 
   it('seats the four build roles, hides discussion agents and raises the budget', async () => {
-    const user = userEvent.setup()
     mockApi({ build: true, workspace: WS })
     renderSetup()
-    await screen.findByRole('heading', { name: /session setup/i })
-    expect(screen.queryByText('Build architect')).not.toBeInTheDocument() // build agents are hidden in discussion modes
-
-    await user.click(screen.getByRole('radio', { name: /^build/i }))
+    // The task was created with "This task changes code", so Build is already chosen.
+    expect(await screen.findByRole('radio', { name: /^build/i })).toBeChecked()
 
     expect(screen.getAllByText(/^Build (architect|developer|tester|reviewer)$/).length).toBeGreaterThanOrEqual(4)
     expect(screen.queryByText('Skeptic')).not.toBeInTheDocument()

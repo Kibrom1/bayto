@@ -18,6 +18,11 @@ describe('Synthesis', () => {
     expect(synthesisMarkdown('T', [])).toBeNull()
   })
 
+  it('leaves file names alone when it turns field names into headings', () => {
+    render(<Synthesis title="T" artifacts={[{ ...arts[0], content_json: { files_changed: { 'test_prices.py': 'Three tests added' } } }]} />)
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['T', 'Files changed', 'test_prices.py'])
+  })
+
   it('puts the answer first whatever order the fields arrive in', () => {
     const a = [{ ...arts[0], content_json: { reasons: ['r'], next_steps: 'n', decision: 'd' } }]
     render(<Synthesis title="T" artifacts={a} />)

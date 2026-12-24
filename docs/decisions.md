@@ -254,3 +254,6 @@ Agents write Markdown and the room showed it raw. `react-markdown` with `remark-
 
 ## 2026-12-24: agents run on Sonnet 5.5
 Product owner's decision. Built-in agents, and new ones with no model picked, follow the catalogue's default (`AGENT_MODEL = default_model_id()`); they ran on `claude-sonnet-5` while the catalogue said `claude-sonnet-5-5`. A migration moves stored agents that had the old default. Models somebody picked, and the record of past sessions, are not changed.
+
+## 2026-12-24: a Build seat may name its own repository in a git command
+A turn starts in the task's repository, but models often write `git -C /home/agent/work/app add ...`. That was refused, the developer reported "blocked", and an otherwise finished Build stopped for a person. Each git command a Build seat already has is now also allowed in that form, for that exact folder only. A general `git -C` rule would reach any folder and any subcommand, push included, so it stays refused. The prompt also says that commands already start in the repository.

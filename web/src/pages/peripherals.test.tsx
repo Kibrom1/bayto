@@ -42,7 +42,7 @@ describe('missing session and task reuse the NotFound page', () => {
     render(<MemoryRouter initialEntries={['/room/zzz']}><Routes><Route path="/room/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
     expect(await screen.findByRole('heading', { level: 1, name: 'Session not found' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Tasks/ })).toHaveAttribute('href', '/')
-    expect(document.title).toBe('Session not found · Bayto')
+    await waitFor(() => expect(document.title).toBe('Session not found · Bayto'))
   })
 
   it('setup', async () => {
