@@ -751,6 +751,8 @@ class ModeratorRunner:
                 # Only a seat that runs on Claude can run out of Claude's usage. Build (pipeline) seats need tools and
                 # history, which the text-only local model cannot give, so for them a limit always pauses for a human.
                 claude_seat = external is None and gateway is None
+                # With streamed turns no long-lived seat is running to wake, in any mode (see should_start_team).
+                can_stream = getattr(self._sandbox_provider, "supports_streaming", False)
                 if claude_seat and self._pipeline:
                     # Build: only a gateway model keeps the seat's tools, so the fallback is the opt-in Build one (off by default).
                     build_model = build_fallback_model()
@@ -771,10 +773,11 @@ class ModeratorRunner:
                     used_local = True
                 elif claude_seat:
                     self._turn_limit = None
-                    if getattr(self._sandbox_provider, "supports_streaming", False):
-                        # Build retries a failed turn as a fresh turn: its fallback must not be a long-lived seat,
-                        # whose conversation grows with every wake (about 3.5x the tokens of a fresh turn, measured).
-                        for _attempt in range(2 if self._pipeline else 1):
+                    if can_stream:
+                        # A failed turn is retried as a fresh turn: its fallback must not be a long-lived seat,
+                        # whose conversation grows with every wake (about 3.5x the tokens of a fresh turn, measured)
+                        # and which could only answer through `crew`.
+                        for _attempt in range(2):
                             try:
                                 streamed = await self._stream_turn(view, participant)
                             except TurnTimeLimitError as exc:
@@ -802,12 +805,11 @@ class ModeratorRunner:
                             await self._escalate_to_human(
                                 view, f"{participant} could not run its turn {failures[0]} times in a row: {failures[1][:400]}")
                             return
-                    if self._pipeline and not streamed and hit is None:
+                    if (self._pipeline or can_stream) and not streamed and hit is None:
                         span.set_attribute("outcome", "seat_cannot_run")
                         self._pubsub.publish({"type": "turn_error", "data": {"session_id": str(self._session_id), "from": participant}})
                         reason = ("Build needs streamed turns: set BAYTO_STREAMING_TURNS=1 and restart Bayto"
-                                  if not getattr(self._sandbox_provider, "supports_streaming", False)
-                                  else "its run ended with an error")
+                                  if not can_stream else "its run ended with an error")
                         await self._escalate_to_human(view, f"{participant} could not run its turn: {reason}")
                         return
                     if not streamed and hit is None:
@@ -832,7 +834,7 @@ class ModeratorRunner:
                     used_local = True
                 if used_local:
                     response = await self._await_response(queue, participant, self._config.grant_timeout_seconds)
-                elif response is None and claude_seat and not self._pipeline:
+                elif response is None and claude_seat and not self._pipeline and not can_stream:
                     # One retry: re-wake (not re-send -- the assignment is already sitting
                     # unread) and wait again, per the architect's "retry the same grant once
                     # more."
@@ -1276,6 +1278,11 @@ class ModeratorRunner:
             lines.append("You are taking part in a discussion with other agents. This is the task you are all "
                          "working on; contribute your own view on it, building on what others have said.")
             lines.append(task_text)
+            lines.append("")
+        if getattr(self._sandbox_provider, "supports_streaming", False):
+            lines.append("Your reply itself is your turn: everyone in the discussion reads it, and nothing else you write "
+                         "reaches them. Put your whole argument in it, not a note that you sent it. Do not use `crew` or "
+                         "`handoff`, even if your brief describes them.")
             lines.append("")
         if self._grant_notes:
             lines.append(self._grant_notes)

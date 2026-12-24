@@ -18,6 +18,10 @@ import re
 BUILD_ROLES = frozenset({"build-architect", "build-developer", "build-tester", "build-reviewer"})
 RUNS_TESTS = frozenset({"build-developer", "build-tester"})
 
+# A streamed turn's reply is its final text, which the moderator records for everyone. A seat that uses `crew send`
+# instead puts its argument in a side message and leaves the room a receipt.
+MESSAGING_DENY = ("Bash(crew:*)", "Bash(crew-notify:*)", "Bash(handoff:*)")
+
 BUILD_DENY = (
     "Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "Bash(git clone:*)", "Bash(git fetch:*)",
     "Bash(git pull:*)", "Bash(git reset --hard:*)", "Bash(git clean:*)",
@@ -26,7 +30,7 @@ BUILD_DENY = (
     "WebFetch", "WebSearch",
     # The pipeline runs the next seat itself. `crew send` also wakes that seat's idle long-lived process, which then
     # repeats the work in a conversation that keeps growing; a seat's reply is its final text.
-    "Bash(crew:*)", "Bash(crew-notify:*)", "Bash(handoff:*)",
+    *MESSAGING_DENY,
     # Git runs hooks and config from .git on the host. These path rules are a first line only: a shell
     # redirect writes the same files, so git_guard.py also restores them after the session.
     "Write(.git/**)", "Edit(.git/**)", "Bash(git -c:*)",

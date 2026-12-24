@@ -36,6 +36,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | Discussion seats sent their argument to each other with `crew send` and gave the room only a receipt, so the transcript, summary and synthesis missed the substance | medium | streamed discussions deny `crew`/`handoff`, say the reply is public, start no long-lived seats, and retry a failed turn as a fresh one | `test_discussion_seats_may_message_each_other_only_without_streamed_turns`, `test_a_streamed_discussion_retries_fresh_and_tells_the_seat_its_reply_is_public`, `test_a_streamed_discussion_pauses_when_the_retry_fails_too` | uncommitted |
 | 2026-12-24 | A discussion on a task with a workspace was given this project's repository, not the task's, so it reported the task's files as missing | medium | discussions mount the task's repository; seats outside Build lose every tool that edits or runs commands | `test_a_discussion_gets_the_tasks_repository_and_cannot_change_it`, `test_a_discussion_whose_repository_is_gone_says_so`, `test_discussion_prompt.py` | #252 |
 | 2026-12-23 | A new session of a task saw the team's messages, state and long-lived seats of earlier sessions (shared sandbox) | high | `begin_session` ends the old seats and moves their files to `~/.bayto-sessions` in the sandbox, once per session; Resume and restart change nothing | `test_sandbox_sessions.py` | #250 |
 | 2026-12-23 | A task's running sandbox was reused whatever team the next session asked for: old models and briefs, no seat for a new role, the wrong repository mounted (Continue as Build) | high | `sandbox.team` records what it was built from; a session it does not fit rebuilds it | `test_a_session_with_another_team_gets_the_sandbox_rebuilt`, `test_team_fits` | #250 |
@@ -62,7 +63,6 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Severity | Issue | Evidence | Suggested fix |
 |---|---|---|---|
-| medium | Discussion seats send their argument to each other with `crew send` and give the room only a receipt, so the transcript, summary and synthesis miss the substance | Live 2026-12-24, debate: the whole turn was "Sent my assessment to PM: ..." | As for Build since 2026-11-05: on streamed turns, deny `crew`/`handoff` and say in the brief that the reply itself reaches everyone |
 
 ## Findings from research and design sessions
 
@@ -76,3 +76,6 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
   expires separately. `/login` in any one sandbox renews it for all, so a rebuilt sandbox does not need its own.
 - 2026-12-24, live run of the discussion repository change with real agents: both debaters named the bug's file and line, the
   repository was left on `main` with no changes, and Continue as Build, Pause, Resume and delete passed again.
+- 2026-12-24, live run of the discussion messaging change with real agents: both turns carry the full argument and the
+  synthesis uses them. The debate was active 17 s after start (98 s in an earlier run that day, with the long-lived seats).
+  Continue as Build, Pause, Resume and delete passed again. The retry of a failed turn was checked in tests only.
