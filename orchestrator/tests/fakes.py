@@ -10,7 +10,7 @@ from orchestrator.sandbox.provider import SandboxDrift, SandboxInfo, SandboxProv
 
 class FakeSandboxProvider(SandboxProvider):
     """`create`/`start_team` are real (in-memory) so M2.8's launch_runner can exercise the
-    full /start flow; `stop`/`remove` are unused ABC stubs. `on_wake` simulates a
+    full /start flow; `stop` is an unused ABC stub. `on_wake` simulates a
     participant's eventual response the same way a real Herdr session would: send an
     Envelope through the same FileTransport, then mirror+publish it -- the real
     MessageMirror/PubSub path, not a shortcut. `reconcile_result`/`reconcile_raises` (M2.9)
@@ -24,6 +24,9 @@ class FakeSandboxProvider(SandboxProvider):
         self.workspaces: list[str | None] = []
         self.started_teams: list[str] = []
         self.login_checks: list[str] = []
+        self.begun_sessions: list[uuid.UUID] = []
+        self.removed: list[str] = []
+        self.remove_error: Exception | None = None
         self.login_error: str | None = None  # set to make check_login fail, as an expired sandbox login does
         self._on_wake = on_wake
         self._sandboxes: dict[uuid.UUID, SandboxInfo] = {}
@@ -45,6 +48,9 @@ class FakeSandboxProvider(SandboxProvider):
         if self.login_error:
             raise SandboxProviderError(self.login_error)
 
+    async def begin_session(self, sandbox: SandboxInfo, session_id: uuid.UUID) -> None:
+        self.begun_sessions.append(session_id)
+
     async def start_team(self, sandbox: SandboxInfo) -> None:
         self.started_teams.append(sandbox.name)
 
@@ -57,7 +63,9 @@ class FakeSandboxProvider(SandboxProvider):
         raise NotImplementedError
 
     async def remove(self, sandbox):
-        raise NotImplementedError
+        if self.remove_error is not None:
+            raise self.remove_error
+        self.removed.append(sandbox.name)
 
     async def reconcile(self) -> list[SandboxDrift]:
         if self._reconcile_raises is not None:

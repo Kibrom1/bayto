@@ -29,7 +29,7 @@ from ..models_catalog import seat_model_problem
 from ..providers import provider_id_of
 from ..modes_registry import ModeNotFoundError, ModeParseError, resolve_mode
 from .deps import get_db_sessionmaker, get_login_check, get_hand_raise_scorer_factory, get_sandbox_provider, get_summarizer, get_synthesizer
-from .runtime import _retire_runtime, factory_root, launch_runner, session_failures, session_stages
+from .runtime import _retire_runtime, factory_root, launch_runner, clear_stage, session_failures, session_stages, stage_seconds
 from .types import LABEL_MAX, MESSAGE_MAX, REASON_MAX, text
 
 log = logging.getLogger(__name__)
@@ -698,6 +698,7 @@ class SessionDetailOut(BaseModel):
     turn_counts: list[TurnCountOut]
     failure_reason: str | None = None
     stage: str | None = None
+    stage_seconds: int | None = None  # how long that start-up stage has been running
     # Why a finished session ended (max_rounds, no_new_arguments, user_stop, ...); null while it runs.
     stop_reason: str | None = None
     archived_at: datetime | None = None
@@ -748,6 +749,7 @@ async def get_session(
                      for role, agent_id, count, muted in turn_counts_rows],
         failure_reason=(session_failures.get(session_id) or row.failure_reason) if row.status == "failed" else None,
         stage=session_stages.get(session_id) if row.status == "starting" else None,
+        stage_seconds=stage_seconds(session_id) if row.status == "starting" else None,
         stop_reason=row.stop_reason,
     ))
 
@@ -986,7 +988,7 @@ async def delete_session(session_id: uuid.UUID, request: Request,
         await _retire_runtime(runtime)
     request.app.state.running_sessions.pop(session_id, None)
     session_failures.pop(session_id, None)
-    session_stages.pop(session_id, None)
+    clear_stage(session_id)
 
     async with sessionmaker() as db:
         # Children first: usage and artifacts point at turns, reports at messages.

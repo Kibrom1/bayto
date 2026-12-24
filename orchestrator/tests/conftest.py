@@ -111,6 +111,19 @@ async def live_sessionmaker(live_schema):
     await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _temp_folders_are_not_system_folders(monkeypatch):
+    """macOS keeps temporary folders under /private/var, which the folder-attachment guard refuses, so every test that
+    attaches a tmp_path folder failed there and passed in CI. Narrow the guard for tests; /etc and the rest stay refused."""
+    import tempfile
+    from pathlib import Path
+
+    from orchestrator import context_extract
+    if Path(tempfile.gettempdir()).resolve().is_relative_to("/private"):
+        monkeypatch.setattr(context_extract, "_SYSTEM_ROOTS", tuple(
+            r for r in context_extract._SYSTEM_ROOTS if r not in ("/private", "/var")) + ("/private/etc",))
+
+
 async def _no_login_check() -> None:
     return None
 

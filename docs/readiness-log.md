@@ -36,6 +36,15 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-23 | A new session of a task saw the team's messages, state and long-lived seats of earlier sessions (shared sandbox) | high | `begin_session` ends the old seats and moves their files to `~/.bayto-sessions` in the sandbox, once per session; Resume and restart change nothing | `test_sandbox_sessions.py` | uncommitted |
+| 2026-12-23 | A task's running sandbox was reused whatever team the next session asked for: old models and briefs, no seat for a new role, the wrong repository mounted (Continue as Build) | high | `sandbox.team` records what it was built from; a session it does not fit rebuilds it | `test_a_session_with_another_team_gets_the_sandbox_rebuilt`, `test_team_fits` | uncommitted |
+| 2026-12-23 | A turn that hangs had no time limit | medium | streamed turns stop after `BAYTO_TURN_TIMEOUT_SECONDS` (default 3600) and pause with the reason, without a retry | `test_turn_time_limit.py` | uncommitted |
+| 2026-12-23 | An abandoned turn (limit, Pause, Stop) kept running inside the sandbox after its host client was ended | medium | the turn records its PID and is ended inside the sandbox | `test_a_cancelled_turn_is_ended_inside_the_sandbox_too`, `test_kill_turn_ends_claude_only` (Linux) | uncommitted |
+| 2026-12-23 | `sbx` probes, notify, stop, remove and `ls` had no time limit; a stuck `sbx` hung start-up | medium | every call has one | `SessionRunner` in `test_sandbox_sessions.py` | uncommitted |
+| 2026-12-23 | Deleting a task that has a sandbox row failed with a foreign key error | medium | the sandbox is removed (best effort) and its row deleted | `test_deleting_a_task_removes_its_sandbox_and_survives_a_failing_sbx` | uncommitted |
+| 2026-12-23 | Start-up showed the step but not how long it had run; an expired sandbox login was shown as "sandbox couldn't be created" | low | `stage_seconds` on `GET /sessions/{id}`, shown in the room; its own banner text | `BaytoRoom.test.tsx` | uncommitted |
+| 2026-11-05 | Sandbox `claude` login expiry was only discovered on the first turn | medium | `check_login` probes it at start | `test_local_sandbox.py` | 68da80b |
+| 2026-11-02 | Build seats worked on a stale local `main`, so fixed issues were found again | medium | `readiness-loop.py --repo` fast-forwards the Build repo before each round | `scripts/tests` | #245 |
 | 2026-11-02 | `handoff wait --to <typo>` waited out the whole timeout; `wait --interval -1/nan/inf` crashed; extra arguments to `ack`/`claim`/`stage`/`reports` were silently ignored | medium | unknown roles, bad timings and extra arguments exit 2 with a `handoff:` message before anything is written | `test_wait_unknown_role_is_a_usage_error`, `test_wait_bad_interval_or_timeout_is_a_usage_error`, `test_latest_report_unknown_role_is_a_usage_error`, `test_extra_arguments_are_usage_errors` | #247 |
 | 2026-11-02 | A crash mid-send/stage left `claims/.seq.lock` behind, so every later `handoff send`/`stage`/`report` failed for good ("could not take the sequence lock") | high | a lock older than 60 s is removed with a message; the error says how to clear it by hand | `test_stale_seq_lock_is_broken` (handoff and crew-notify-fallback), `test_fresh_seq_lock_is_not_broken` | #247 |
 | 2026-11-02 | Build seats were refused `git show`, and seats joined commands with `;` (refused) | low | developer and tester may run `git show`; every seat prompt says one command per call | `test_build_policy.py` | #241 |
@@ -52,12 +61,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Severity | Issue | Evidence | Suggested fix |
 |---|---|---|---|
-| high | A new session of a task sees the team's messages and state from earlier sessions of that task (shared sandbox), so seats report old work as current | Observed 2026-11-02: the Developer said a fix was "already committed" on another session's branch | Start each session with a clean team inbox and state |
-| medium | Build seats work on the Build repo's local `main`, which is not updated after a merge, so fixed issues are found again | Architect re-planned the #240 lock fix in several rounds | Read this log first (already the rule); the person pulls `main` in the Build repo between rounds |
-| medium | A turn that hangs has no time limit (a session sat active for hours with no progress) | Observed 2026-11-02 | Time-limit each seat turn and pause with the reason |
-| medium | Deleting a task that has a sandbox row fails with a foreign key error | `sandbox_task_id_fkey` violation in the orchestrator log | Delete or cascade the sandbox row, with a test |
-| medium | Sandbox `claude` login expiry is only discovered on the first turn | Every seat exits 1 with "OAuth session expired" | Probe the login in the sandbox at start |
-| low | The first sandbox creation can take minutes with no progress shown | "Starting" with no step detail | Show each start-up step and a timeout |
+| medium | The 2026-12-23 sandbox changes (clean session, rebuild for another team, ending a turn in the sandbox) have not run against a real `sbx` sandbox | Tests use a fake `sbx`; the scripts ran in a plain Linux container | One live check: discussion, then Continue as Build on the same task, then Pause mid-turn |
+| medium | A rebuilt sandbox may need its own `claude` login again | Not verified; `check_login` fails the start with the command to run if so | Confirm in the live check; if so, carry the login over |
 
 ## Findings from research and design sessions
 

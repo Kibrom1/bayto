@@ -1350,3 +1350,61 @@ async def test_a_provider_seat_that_fails_after_retries_pauses_for_a_human_inste
     await client.post(f"/sessions/{session_id}/start")
     await _wait_for_status(live_sessionmaker, session_id, "needs_human", timeout=10.0)
     assert asked == [1]  # one turn attempt (retries live inside the adapter), no re-ask on another path
+
+
+# ---- a task's sandbox: a clean team per session, and gone with the task
+
+async def _add_sandbox(sm, task_id, status="running"):
+    from datetime import datetime, timezone
+    from orchestrator.models import Sandbox
+    async with sm() as db:
+        db.add(Sandbox(task_id=task_id, provider="fake", name=f"sbx-{task_id}", status=status,
+                       created_at=datetime.now(timezone.utc)))
+        await db.commit()
+
+
+@pytest.mark.parametrize("remove_error", [None, RuntimeError("sbx: command not found")])
+async def test_deleting_a_task_removes_its_sandbox_and_survives_a_failing_sbx(client, live_sessionmaker, remove_error):
+    from orchestrator.models import Sandbox
+    provider = FakeSandboxProvider()
+    provider.remove_error = remove_error
+    _wire_fakes(provider)
+    task_id, _, _ = await _seed(live_sessionmaker)
+    await _add_sandbox(live_sessionmaker, task_id)
+
+    assert (await client.delete(f"/tasks/{task_id}")).status_code == 204
+
+    assert provider.removed == ([] if remove_error else [f"sbx-{task_id}"])
+    async with live_sessionmaker() as db:
+        assert await db.get(Task, task_id) is None
+        assert (await db.execute(select(Sandbox))).scalars().all() == []
+
+
+async def test_deleting_a_task_does_not_remove_a_sandbox_twice(client, live_sessionmaker):
+    provider = FakeSandboxProvider()
+    _wire_fakes(provider)
+    task_id, _, _ = await _seed(live_sessionmaker)
+    await _add_sandbox(live_sessionmaker, task_id, status="removed")
+    assert (await client.delete(f"/tasks/{task_id}")).status_code == 204
+    assert provider.removed == []
+
+
+async def test_a_launch_hands_the_sandbox_to_the_session_before_the_team_starts(client, live_sessionmaker):
+    order = []
+
+    class Ordered(FakeSandboxProvider):
+        async def begin_session(self, sandbox, session_id):
+            order.append(("begin", session_id))
+
+        async def start_team(self, sandbox):
+            order.append(("team", None))
+
+    _wire_fakes(Ordered())
+    task_id, mode_id, agent_ids = await _seed(live_sessionmaker)
+    created = await client.post("/sessions", json={
+        "task_id": str(task_id), "mode_id": str(mode_id),
+        "roster": [{"agent_id": str(a), "seat_order": i} for i, a in enumerate(agent_ids)]})
+    sid = uuid.UUID(created.json()["session"]["id"])
+    assert (await client.post(f"/sessions/{sid}/start")).status_code == 202
+    await _wait_for_status(live_sessionmaker, sid, "active")
+    assert order == [("begin", sid), ("team", None)]

@@ -37,6 +37,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import os
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -135,8 +137,32 @@ _RETRY_NOTES = {
 }
 
 
+DEFAULT_TURN_TIMEOUT_SECONDS = 3600.0
+
+
+def turn_time_limit() -> float | None:
+    """Longest one streamed turn may run, from BAYTO_TURN_TIMEOUT_SECONDS (default one hour; 0 turns the limit off).
+    Generous on purpose: a Build turn may run a whole test suite. It exists for the turn that never ends."""
+    raw = os.environ.get("BAYTO_TURN_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_TURN_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    if not math.isfinite(value) or value < 0:
+        log.warning("BAYTO_TURN_TIMEOUT_SECONDS=%r is not a number of seconds; using %.0f", raw, DEFAULT_TURN_TIMEOUT_SECONDS)
+        return DEFAULT_TURN_TIMEOUT_SECONDS
+    return value or None
+
+
+class TurnTimeLimitError(RuntimeError):
+    """A streamed turn ran past the time limit and was stopped."""
+
+
 class ModeratorConfig(BaseModel):
     grant_timeout_seconds: float = 300.0
+    turn_timeout_seconds: float | None = None  # None: use turn_time_limit() (the environment)
     quiet_sleep_seconds: float = 20.0
     transcript_window_turns: int = 10
 
@@ -751,6 +777,11 @@ class ModeratorRunner:
                         for _attempt in range(2 if self._pipeline else 1):
                             try:
                                 streamed = await self._stream_turn(view, participant)
+                            except TurnTimeLimitError as exc:
+                                # Never retried: a second attempt could cost another full limit. A person decides.
+                                span.set_attribute("outcome", "turn_time_limit")
+                                await self._escalate_to_human(view, f"{participant} {exc}")
+                                return
                             except Exception as exc:
                                 cause = getattr(exc, "cause", None) or f"{type(exc).__name__}: {exc}"
                                 n = self._stream_failures.get(participant, (0, ""))[0] + 1
@@ -1052,13 +1083,23 @@ class ModeratorRunner:
         result: TurnResult | None = None
         # The override is passed only for a gateway seat, so every other seat calls run_turn exactly as before.
         override = {"env": env, "model": model} if env or model else {}
-        async for event in self._sandbox_provider.run_turn(self._sandbox, participant, prompt, **override):
-            if isinstance(event, TextDelta):
-                self._pubsub.publish({"type": "turn_delta", "data": {"session_id": sid, "from": participant, "text": event.text}})
-            elif isinstance(event, ToolUse):
-                self._pubsub.publish({"type": "turn_tool", "data": {"session_id": sid, "from": participant, "name": event.name}})
-            elif isinstance(event, TurnResult):
-                result = event
+        limit = self._config.turn_timeout_seconds or turn_time_limit()
+        try:
+            async with asyncio.timeout(limit) as deadline:
+                async for event in self._sandbox_provider.run_turn(self._sandbox, participant, prompt, **override):
+                    if isinstance(event, TextDelta):
+                        self._pubsub.publish({"type": "turn_delta", "data": {"session_id": sid, "from": participant, "text": event.text}})
+                    elif isinstance(event, ToolUse):
+                        self._pubsub.publish({"type": "turn_tool", "data": {"session_id": sid, "from": participant, "name": event.name}})
+                    elif isinstance(event, TurnResult):
+                        result = event
+        except TimeoutError as exc:
+            if not deadline.expired():
+                raise  # a timeout from somewhere inside the turn, not this limit
+            self._pubsub.publish({"type": "turn_error", "data": {"session_id": sid, "from": participant}})
+            raise TurnTimeLimitError(
+                f"did not finish its turn within {limit / 60:g} minutes, so the turn was stopped "
+                "(BAYTO_TURN_TIMEOUT_SECONDS sets the limit)") from exc
         if result is None or result.is_error:
             self._turn_limit = result.limit if result is not None else None
             self._pubsub.publish({"type": "turn_error", "data": {"session_id": sid, "from": participant}})

@@ -89,6 +89,7 @@ export interface SessionDetailOut {
   stop_reason?: string | null
   archived_at?: string | null
   stage?: string | null
+  stage_seconds?: number | null
 }
 
 export async function listTasks(): Promise<Task[]> {

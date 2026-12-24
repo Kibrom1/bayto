@@ -7,6 +7,7 @@ tasks. See docs/decisions.md and README.md.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from datetime import datetime
 
@@ -18,12 +19,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .. import audit
 from .. import local_fallback as lf
 from ..providers import provider_id_of
-from ..models import Artifact, Session, Task, TaskAttachment, UsageLedger
+from ..models import Artifact, Sandbox, Session, Task, TaskAttachment, UsageLedger
 from ..providers.embeddings import NEEDS, embedding_model, embedding_provider
 from ..build_policy import parse_test_command, permission_summary, suggest_test_command, validate_extra_commands
 from ..workspace import WorkspaceReport, preflight_workspace
-from .deps import get_db_sessionmaker
+from ..sandbox.provider import SandboxInfo
+from .deps import get_db_sessionmaker, get_sandbox_provider
 from .types import BRIEF_MAX, CRITERIA_MAX, OUTPUT_TYPE_MAX, TITLE_MAX, text
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -293,10 +297,33 @@ async def set_task_local_fallback(task_id: uuid.UUID, req: LocalFallbackIn,
 
 # ---------------------------------------------------------------- DELETE /tasks/{id}
 
+SANDBOX_REMOVE_SECONDS = 60.0
+
+
+async def _remove_task_sandbox(task_id: uuid.UUID, sessionmaker: async_sessionmaker, sandbox_provider) -> bool | None:
+    """Remove the task's sandbox, which nothing can reach once the task is gone. None when there is none. A failure
+    (sbx not installed, sandbox already gone, no answer in time) is logged and does not keep the task: a sandbox left
+    behind has no row, so the next start reports it as an orphan."""
+    async with sessionmaker() as db:
+        row = await db.scalar(select(Sandbox).where(Sandbox.task_id == task_id, Sandbox.status != "removed"))
+    if row is None:
+        return None
+    info = SandboxInfo(id=row.id, task_id=row.task_id, provider=row.provider, name=row.name, status=row.status,
+                       image=row.image, created_at=row.created_at, closed_at=row.closed_at)
+    try:
+        await asyncio.wait_for(sandbox_provider.remove(info), timeout=SANDBOX_REMOVE_SECONDS)
+        return True
+    except Exception:
+        log.exception("could not remove sandbox %s of deleted task %s; remove it with `sbx`", row.name, task_id)
+        return False
+
+
 @router.delete("/tasks/{task_id}", status_code=204)
 async def delete_task(task_id: uuid.UUID, request: Request,
-                      sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> Response:
-    """Remove a task and its sessions. Refused while any session is starting, running or ending."""
+                      sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
+                      sandbox_provider=Depends(get_sandbox_provider)) -> Response:
+    """Remove a task, its sessions and its team sandbox. Refused while any session is starting, running or ending.
+    A Build repository on the host is only mounted into the sandbox, so it is not touched."""
     from .sessions import _BUSY_STATUSES, delete_session  # sessions imports this module's helpers too
     async with sessionmaker() as db:
         row = await db.get(Task, task_id)
@@ -308,11 +335,13 @@ async def delete_task(task_id: uuid.UUID, request: Request,
                                 "detail": "a session on this task is still running; pause or end it first"}})
     for sid, _ in sessions:
         await delete_session(sid, request, sessionmaker)
+    sandbox_removed = await _remove_task_sandbox(task_id, sessionmaker, sandbox_provider)
     async with sessionmaker() as db:
         row = await db.get(Task, task_id)
         await db.execute(delete(TaskAttachment).where(TaskAttachment.task_id == task_id))
+        await db.execute(delete(Sandbox).where(Sandbox.task_id == task_id))
         audit.emit(action="task.deleted", summary=f"Deleted {row.title}", task_id=row.id, subject_type="task",
-                   subject_id=row.id, detail={"sessions": len(sessions)})
+                   subject_id=row.id, detail={"sessions": len(sessions), "sandbox_removed": sandbox_removed})
         await db.delete(row)
         await db.commit()
     return Response(status_code=204)
