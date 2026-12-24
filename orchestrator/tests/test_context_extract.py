@@ -99,6 +99,37 @@ def test_a_folder_gives_a_tree_and_its_text_files_but_never_secrets_or_dependenc
         assert forbidden not in text
 
 
+def test_a_folder_includes_its_pdf_and_office_files_and_names_the_ones_it_cannot_read(tmp_path):
+    from test_office_text import p as para, word
+    (tmp_path / "terms.pdf").write_bytes(pdf_bytes("Hello vendor terms"))
+    (tmp_path / "offer.docx").write_bytes(word(para("4.20 a loaf")))
+    (tmp_path / "keys.docx").write_bytes(word(para("password: hunter22")))
+    (tmp_path / "locked.docx").write_bytes(b"\xd0\xcf\x11\xe0 rest")
+    (tmp_path / "photo.png").write_bytes(b"\x89PNG")
+    _root, text, _cut = cx.extract_folder(str(tmp_path))
+    assert "--- terms.pdf ---\nHello vendor terms" in text and "--- offer.docx ---\n4.20 a loaf" in text
+    assert "hunter22" not in text and "credentials: keys.docx]" in text
+    assert "[Could not be read: locked.docx]" in text
+    assert "photo.png" not in text
+
+
+def test_a_long_pdf_is_only_read_as_far_as_its_text_is_used(monkeypatch):
+    import pypdf
+    read = []
+
+    class Page:
+        def extract_text(self):
+            read.append(1)
+            return "x" * 1000
+
+    class Reader:
+        is_encrypted, pages = False, [Page()] * 200
+        def __init__(self, _f): ...
+
+    monkeypatch.setattr(pypdf, "PdfReader", Reader)
+    assert len(cx.pdf_text(b"%PDF-", limit=5000)) > 5000 and len(read) == 6
+
+
 def test_a_symlink_that_leaves_the_folder_is_not_followed(tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("TOP SECRET OUTSIDE")

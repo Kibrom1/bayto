@@ -36,6 +36,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | An attached folder skipped its PDF and Office files without saying so | medium | they are read too, each up to the same length as a text file; files that cannot be read are named | `test_a_folder_includes_its_pdf_and_office_files_and_names_the_ones_it_cannot_read` | #279 |
 | 2026-12-24 | Word, Excel and PowerPoint files were refused; text saved by older Windows programs reached the agents with damaged accents, and Excel's UTF-16 text export was called binary | medium | the text of Office files is read; text is decoded in the encoding it was saved in; files up to 20 MB, and a larger one is named instead of failing without a reason | `test_office_text.py`; live with a Word offer and a spreadsheet | #278 |
 | 2026-12-24 | A note written to a paused session, or a document added to it, did not appear in the transcript until Resume, so it looked lost | medium | the room fetches the transcript again after each of them | `fetches the transcript again after a note to a paused session, whose stream has ended`; in the browser | #277 |
 | 2026-12-24 | Documents can only be added inside a running session, so the first agent spoke, and was paid for, before it could see them | medium | "Wait for my documents" on the setup page opens the room paused; Start sets the team going | `test_a_session_can_open_paused_and_take_documents_before_anyone_speaks`; in the browser with two quotes | #276 |
