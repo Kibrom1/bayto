@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from .. import audit
 from .. import local_fallback as lf
 from ..providers import provider_id_of
-from ..models import Artifact, Sandbox, Session, Task, TaskAttachment, UsageLedger
+from ..models import Artifact, Mode, Sandbox, Session, Task, TaskAttachment, UsageLedger
 from ..providers.embeddings import NEEDS, embedding_model, embedding_provider
 from ..build_policy import parse_test_command, permission_summary, suggest_test_command, validate_extra_commands
 from ..workspace import WorkspaceReport, preflight_workspace
@@ -363,7 +363,8 @@ class TaskListOut(BaseModel):
     # Derived from the last session's Session.status, not a Task column (Task has none) --
     # null if the task has no sessions yet.
     status: str | None
-    last_session_id: uuid.UUID | None
+    last_session_id: uuid.UUID | None  # archived sessions are left out here and in `status`
+    session_count: int = 0  # every session, archived ones too: see GET /tasks/{id}/sessions
     output_artifact_id: uuid.UUID | None
     workspace: dict | None = None  # Build mode: {repo_path, base_branch, test_command}
     semantic_retrieval: bool = False
@@ -387,6 +388,8 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
             select(Artifact.id, Artifact.session_id).where(
                 Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s in last.values()]))
         )).all()}
+        counts = dict((await db.execute(
+            select(Session.task_id, func.count()).group_by(Session.task_id))).tuples().all())
         out = []
         for task in tasks:
             last_session = last.get(task.id)
@@ -395,10 +398,38 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
                 id=task.id, title=task.title, brief=task.brief, output_type=task.output_type,
                 status=last_session.status if last_session is not None else None,
                 last_session_id=last_session.id if last_session is not None else None,
+                session_count=counts.get(task.id, 0),
                 output_artifact_id=output_artifact_id, workspace=task.workspace,
                 semantic_retrieval=task.semantic_retrieval, local_fallback=task.local_fallback,
             ))
         return out
+
+class TaskSessionOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    mode: str
+    started_at: datetime | None
+    ended_at: datetime | None
+    archived_at: datetime | None
+    has_result: bool
+
+
+@router.get("/tasks/{task_id}/sessions", response_model=list[TaskSessionOut])
+async def list_task_sessions(task_id: uuid.UUID,
+                             sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> list[TaskSessionOut]:
+    """Every session of a task, latest first, archived ones too. The board shows only one session per task, so without
+    this an archived session, or an earlier one, could only be opened by someone who still had its address."""
+    async with sessionmaker() as db:
+        if await db.get(Task, task_id) is None:
+            raise HTTPException(status_code=404, detail={"error": {"code": "task_not_found", "detail": "task not found"}})
+        rows = (await db.execute(
+            select(Session, Mode.name).join(Mode, Mode.id == Session.mode_id).where(Session.task_id == task_id)
+            .order_by(Session.started_at.desc().nullslast(), Session.id))).all()
+        done = set((await db.scalars(select(Artifact.session_id).where(
+            Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s, _ in rows])))).all())
+        return [TaskSessionOut(id=s.id, status=s.status, mode=mode, started_at=s.started_at, ended_at=s.ended_at,
+                               archived_at=s.archived_at, has_result=s.id in done) for s, mode in rows]
+
 
 @router.get("/tasks/{task_id}/usage-report", response_model=dict)
 async def get_task_usage_report(

@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import type { AgentDraft } from '../api/agents'
-import type { ModelCatalog } from '../api/models'
+import { modelLabel, type ModelCatalog } from '../api/models'
 import { Modal } from './Dialog'
 
 interface Props {
@@ -57,7 +57,7 @@ export function AgentDialog({ initial, models, submitting, error, onSubmit, onCa
             <div className="field">
               <label htmlFor={modelId}>Default model</label>
               <select id={modelId} value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="">Standard ({models.models.find((m) => m.id === models.default)?.label ?? 'default'})</option>
+                <option value="">Standard ({modelLabel(models, models.agent_default ?? models.default)})</option>
                 {models.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
               <span className="hint">Used whenever this agent is seated. You can still pick a different model for a seat in a session.</span>

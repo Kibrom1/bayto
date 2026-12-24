@@ -11,7 +11,7 @@ import {
   type SessionCreateRequest,
 } from '../api/sessions'
 import { agentHue, initials } from '../agentColor'
-import { buildModels, claudeOnly, costFactor, getModels, modelOptionText, type ModelCatalog } from '../api/models'
+import { buildModels, claudeOnly, costFactor, getModels, modelLabel, modelOptionText, type ModelCatalog } from '../api/models'
 import { archiveAgent, createAgent, updateAgent, type AgentDraft } from '../api/agents'
 import { LOCAL_FALLBACK_LABEL, LOCAL_FALLBACK_NOTE, setLocalFallback, setTaskWorkspace } from '../api/tasks'
 import { AgentDialog } from '../components/AgentDialog'
@@ -407,7 +407,7 @@ export function SessionSetup() {
                     {catalog && catalog.models.length > 0 && (
                       <select className="seat-model" aria-label={`Model for ${t.name}`} value={seatModels[t.id] ?? ''}
                         onChange={(e) => setSeatModels((m) => ({ ...m, [t.id]: e.target.value }))}>
-                        <option value="">Default ({catalog.models.find((m) => m.id === t.model)?.label ?? t.model})</option>
+                        <option value="">Default ({modelLabel(catalog, t.model)})</option>
                         {(isBuild ? buildModels(catalog.models) : catalog.models).map((m) => (
                           <option key={m.id} value={m.id} disabled={m.ready === false}>{modelOptionText(m)}</option>
                         ))}

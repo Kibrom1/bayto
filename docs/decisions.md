@@ -248,3 +248,9 @@ The guard put `.git/config` back whenever it differed, also when the person had 
 
 ## 2026-12-24: the moderator's own model calls count as session spend
 Rolling summaries, hand-raise scoring and the final write-up were paid for but appeared nowhere, so the "hard" dollar cap covered only the seats' turns. `spend.py` collects what each call used and the runner adds a ledger row with no turn. Sessions therefore reach their cap a little sooner than before. The `claude` CLI states a cost; the direct Anthropic API does not, so with an API key those calls count as tokens at $0. The write-up itself may still pass the cap, because it is made after the last check.
+
+## 2026-12-24: agent text is rendered as Markdown with react-markdown
+Agents write Markdown and the room showed it raw. `react-markdown` with `remark-gfm` builds React elements and leaves raw HTML as text. Agent text is untrusted, so images are shown as links: loading one would let a message make the reader's browser call any address. People's own messages and moderator notes stay plain text.
+
+## 2026-12-24: open question, which model agents run on by default
+Seeded agents, and new ones with no model picked, run on `claude-sonnet-5` (`seed.py`), while the catalogue's default is `claude-sonnet-5-5`. The interface now names the real one. Moving the agents to 5.5 changes cost and answers, so it is left to the product owner.

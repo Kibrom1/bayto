@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from orchestrator.seed import AGENT_MODEL
 from orchestrator import models_catalog
 from orchestrator.app import app
 from orchestrator.models import Agent, Mode, Session, SessionAgent, Task
@@ -67,6 +68,7 @@ async def test_get_models_returns_the_catalogue_and_default():
     assert resp.status_code == 200
     body = resp.json()
     assert body["default"] == "claude-sonnet-5-5"
+    assert body["agent_default"] == AGENT_MODEL  # the agent form names this one, since it is what a new agent gets
     ids = {m["id"] for m in body["models"]}
     assert ids == {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
     sonnet = next(m for m in body["models"] if m["id"] == "claude-sonnet-5-5")

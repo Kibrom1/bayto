@@ -189,7 +189,7 @@
 .syn-title { margin: 0; font-size: 1.6rem; line-height: 1.15; }
 .syn-h { margin: var(--space-5) 0 var(--space-1); font-family: var(--sans); font-size: 0.85rem; font-weight: 600; color: var(--ink-3); }
 .syn-h2 { margin: var(--space-3) 0 var(--space-1); font-size: 1.05rem; }
-.syn-text { margin: 0 0 var(--space-2); line-height: 1.65; max-width: 68ch; white-space: pre-wrap; color: var(--ink); }
+.syn-text { margin: 0 0 var(--space-2); line-height: 1.65; max-width: 68ch; color: var(--ink); }
 .syn-list { margin: 0 0 var(--space-2); padding-left: 1.25rem; line-height: 1.65; max-width: 68ch; color: var(--ink); }
 .syn-source { margin: var(--space-5) 0 0; font-size: 0.82rem; color: var(--ink-3); }
 

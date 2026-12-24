@@ -42,6 +42,10 @@ def _quote(text: str) -> str:
     return "\n".join("> " + line if line else ">" for line in text.splitlines() or [""])
 
 
+# The database does not keep the writer's order of fields, so the answer goes first (as in web Synthesis.tsx).
+_ANSWER_FIRST = {k: i for i, k in enumerate(("verdict", "decision", "recommendation", "answer"))}
+
+
 def _render(value: object, depth: int = 0) -> str:
     """Free-form artifact content as quoted text: keys become bold one-line labels, values stay verbatim in quotes."""
     pad = "  " * depth
@@ -49,7 +53,7 @@ def _render(value: object, depth: int = 0) -> str:
         return ""
     if isinstance(value, dict):
         parts = []
-        for k, v in value.items():
+        for k, v in sorted(value.items(), key=lambda kv: _ANSWER_FIRST.get(str(kv[0]).lower(), len(_ANSWER_FIRST))):
             inner = _render(v, depth + 1)
             if inner:
                 parts.append(f"{pad}**{_one_line(k, 80)}**\n\n{inner}")
