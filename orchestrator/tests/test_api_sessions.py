@@ -160,7 +160,7 @@ async def test_an_archived_agent_cannot_be_put_in_a_new_session(client, live_ses
     assert resp.json()["detail"]["error"]["code"] == "invalid_agent"
 
 
-@pytest.mark.parametrize("budget", [{"tokens": -5}, {"tokens": 0}, {"dollars": -1.0}, {"dollars": 0}])
+@pytest.mark.parametrize("budget", [{"tokens": -5}, {"tokens": 0}, {"dollars": -1.0}, {"dollars": 0}, {"max_cost": 5}])
 async def test_create_session_rejects_a_non_positive_budget(client, live_sessionmaker, budget):
     """M2.10: budget: {tokens: -5} or {tokens: 0} must not be silently accepted, only to
     surface later as a nonsensical comparison inside the stop-check."""
@@ -1457,3 +1457,13 @@ async def test_discussion_seats_may_message_each_other_only_without_streamed_tur
     await _wait_for_status(live_sessionmaker, sid, "active")
     assert all(s.deny == (MESSAGING_DENY if streaming else ()) for s in provider.seats)
     assert bool(provider.started_teams) is not streaming
+
+
+def test_seats_without_a_number_speak_in_the_order_they_were_listed():
+    from orchestrator.api.sessions import SessionCreateRequest
+    a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    def order(*entries):
+        req = SessionCreateRequest(task_id=uuid.uuid4(), mode_id=uuid.uuid4(), roster=list(entries))
+        return {e.agent_id: e.seat_order for e in req.roster}
+    assert order({"agent_id": a}, {"agent_id": b}) == {a: 0, b: 1}
+    assert order({"agent_id": a}, {"agent_id": b, "seat_order": 3}, {"agent_id": c}) == {b: 3, a: 4, c: 5}

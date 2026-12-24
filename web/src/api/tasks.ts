@@ -7,6 +7,7 @@ export interface Task {
   title: string
   brief: string | null
   output_type: string
+  success_criteria?: string | null
   // Derived from the last session's status; null if the task has no sessions yet.
   status: string | null
   last_session_id: string | null
@@ -113,6 +114,18 @@ export async function createTask(req: TaskCreateRequest): Promise<Task> {
   }
   const data = await res.json()
   return data.task
+}
+
+export type TaskEditRequest = Pick<TaskCreateRequest, 'title' | 'brief' | 'output_type' | 'success_criteria'>
+
+/** Change what a task asks. The server refuses while a session of it is running. */
+export async function editTask(taskId: string, req: TaskEditRequest): Promise<void> {
+  const res = await fetch(`/tasks/${taskId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  })
+  if (!res.ok) throw new ApiError(res.status, await parseError(res))
 }
 
 /** Ask the orchestrator whether a repo path can be used for Build mode (POST /workspaces/preflight). */

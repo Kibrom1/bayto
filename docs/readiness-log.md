@@ -36,6 +36,11 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | `POST /sessions` dropped a misspelled budget field and ran with no spending cap | high | unknown budget fields are a 422 | `test_api_sessions.py` (budget cases) | #266 |
+| 2026-12-24 | Seats sent without a number had no defined speaking order | medium | they speak in the order they were listed | `test_seats_without_a_number_speak_in_the_order_they_were_listed` | #266 |
+| 2026-12-24 | A task's title, brief, output type and success criteria could not be changed after creating it | medium | Edit task (`PUT /tasks/{id}`), refused while a session runs; `GET /tasks` includes the success criteria | `test_a_task_can_be_edited_unless_a_session_is_running`; TaskBoard test; browser | #266 |
+| 2026-12-24 | The task list offered "New session" on a running task (refused only at the end of setup), and "Resume" only opened the room | low | not offered while one runs; it says "Open room" | TaskBoard tests | #266 |
+| 2026-12-24 | The row menu stayed open over the list after a choice; small lists in a write-up filled a screen with headings | low | the menu closes; short entries are one line per field | TaskBoard and Synthesis tests; browser | #266 |
 | 2026-12-24 | A normal Build stopped with "blocked": the developer committed with `git -C <repository> add`, which its rules refused | high | the same git commands are allowed for that exact folder; the prompt says a turn starts in the repository; the pause note says replying can help | `test_git_with_the_repositorys_own_path_is_allowed_for_the_same_commands_only`; live Build finished unaided | #265 |
 | 2026-12-24 | A write-up told the reader to doubt a real commit, because the writer's own scratch folder is not a git repository | medium | every moderator call says its own folder means nothing about the team's repository | `test_the_moderator_is_told_its_own_folder_is_not_the_teams_repository` | #265 |
 | 2026-12-24 | The Services panel took its port but did not answer for up to half a minute (a computer-name lookup), and the page was blank meanwhile | medium | no lookup; the page says it is looking for the panel and gives up after 8 s | `test_the_panel_opens_without_looking_up_the_computers_name`; Services.buttons tests | #265 |

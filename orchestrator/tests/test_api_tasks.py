@@ -292,3 +292,27 @@ async def test_a_tasks_archived_and_earlier_sessions_can_still_be_found(live_ses
     assert [s["has_result"] for s in sessions] == [False, True]
     assert all(s["archived_at"] and s["mode"] == "m-history" for s in sessions)
     assert missing.status_code == 404
+
+
+# ---------------------------------------------------------------- PUT /tasks/{id}
+
+async def test_a_task_can_be_edited_unless_a_session_is_running(live_sessionmaker):
+    task, mode = await _make_task(live_sessionmaker), await _make_mode(live_sessionmaker, "edit-mode")
+    async with live_sessionmaker() as db:
+        row = Session(task_id=task.id, mode_id=mode.id, status="active")
+        db.add(row)
+        await db.commit()
+        session_id = row.id
+    new = {"title": "Better title", "brief": "Sharper brief", "output_type": "decision", "success_criteria": "One page"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        busy = await client.put(f"/tasks/{task.id}", json=new)
+        assert busy.status_code == 409 and busy.json()["detail"]["error"]["code"] == "task_busy"
+        async with live_sessionmaker() as db:
+            (await db.get(Session, session_id)).status = "needs_human"
+            await db.commit()
+        ok = await client.put(f"/tasks/{task.id}", json=new)
+        assert ok.status_code == 200 and {k: ok.json()["task"][k] for k in new} == new
+        listed = (await client.get("/tasks")).json()  # the form is filled from the list, so every field must be in it
+        assert {k: listed[0][k] for k in new} == new
+        assert (await client.put(f"/tasks/{task.id}", json={**new, "title": "  "})).status_code == 422
+        assert (await client.put(f"/tasks/{uuid.uuid4()}", json=new)).status_code == 404

@@ -1,9 +1,11 @@
 import { useId, useState, type FormEvent } from 'react'
-import { SEMANTIC_LABEL, type TaskCreateRequest } from '../api/tasks'
+import { SEMANTIC_LABEL, type Task, type TaskCreateRequest } from '../api/tasks'
 import { EMPTY_WORKSPACE, WorkspaceFields, workspaceBody, type WorkspaceDraft } from '../components/WorkspaceFields'
 import { Modal } from '../components/Dialog'
 
 interface NewTaskFormProps {
+  /** Edit this task instead of creating one. Its repository and search settings are changed when setting up a session. */
+  task?: Task
   submitting: boolean
   error: string | null
   onSubmit: (req: TaskCreateRequest) => void
@@ -19,11 +21,11 @@ const OUTPUT_CHOICES: { label: string; value: string }[] = [
   { label: 'Code', value: 'code change' },
 ]
 
-export function NewTaskForm({ submitting, error, onSubmit, onCancel }: NewTaskFormProps) {
-  const [title, setTitle] = useState('')
-  const [brief, setBrief] = useState('')
-  const [outputType, setOutputType] = useState('')
-  const [successCriteria, setSuccessCriteria] = useState('')
+export function NewTaskForm({ task, submitting, error, onSubmit, onCancel }: NewTaskFormProps) {
+  const [title, setTitle] = useState(task?.title ?? '')
+  const [brief, setBrief] = useState(task?.brief ?? '')
+  const [outputType, setOutputType] = useState(task?.output_type ?? '')
+  const [successCriteria, setSuccessCriteria] = useState(task?.success_criteria ?? '')
   const [semantic, setSemantic] = useState(false)
   const titleId = useId()
   const briefId = useId()
@@ -54,12 +56,14 @@ export function NewTaskForm({ submitting, error, onSubmit, onCancel }: NewTaskFo
   const canSubmit = title.trim() !== '' && brief.trim() !== '' && outputType.trim() !== '' && (!build || ws.repo_path.trim() !== '')
 
   return (
-    <Modal label="New task" onClose={() => { if (!submitting) onCancel() }}>
+    <Modal label={task ? 'Edit task' : 'New task'} onClose={() => { if (!submitting) onCancel() }}>
       <form onSubmit={handleSubmit}>
         <div className="modal-body">
-          <h2>New task</h2>
+          <h2>{task ? 'Edit task' : 'New task'}</h2>
           <p className="hint" style={{ margin: '0 0 var(--space-4)' }}>
-            Describe what you want the team to work out. A clear question and a clear finish line get the best discussion.
+            {task
+              ? 'The next session works from the new wording, and so does a paused one when you resume it. Finished results stay as they are.'
+              : 'Describe what you want the team to work out. A clear question and a clear finish line get the best discussion.'}
           </p>
 
           <div className="field">
@@ -95,6 +99,7 @@ export function NewTaskForm({ submitting, error, onSubmit, onCancel }: NewTaskFo
               placeholder="How will you judge a good answer?" />
           </div>
 
+          {!task && (<>
           <div className="field build-toggle semantic-toggle">
             <label>
               <input type="checkbox" checked={semantic} onChange={(e) => setSemantic(e.target.checked)} />{' '}
@@ -112,14 +117,15 @@ export function NewTaskForm({ submitting, error, onSubmit, onCancel }: NewTaskFo
           </div>
 
           {build && <WorkspaceFields value={ws} onChange={setWs} />}
+          </>)}
 
           {error && <p role="alert" className="alert bad" style={{ margin: 0 }}>{error}</p>}
         </div>
         <div className="modal-actions">
-          {!canSubmit && !submitting && <span className="hint" id="create-hint">Fill in the title, brief and output type (and the repository path for code changes).</span>}
+          {!canSubmit && !submitting && <span className="hint" id="create-hint">Fill in the title, brief and output type{task ? '' : ' (and the repository path for code changes)'}.</span>}
           <button type="button" className="btn" onClick={onCancel} disabled={submitting}>Cancel</button>
           <button type="submit" className="btn primary" disabled={!canSubmit || submitting} aria-describedby={canSubmit ? undefined : 'create-hint'}>
-            {submitting ? 'Creating…' : 'Create task'}
+            {task ? (submitting ? 'Saving…' : 'Save changes') : submitting ? 'Creating…' : 'Create task'}
           </button>
         </div>
       </form>

@@ -191,6 +191,11 @@
 .syn-h2 { margin: var(--space-3) 0 var(--space-1); font-size: 1.05rem; }
 .syn-text { margin: 0 0 var(--space-2); line-height: 1.65; max-width: 68ch; color: var(--ink); }
 .syn-list { margin: 0 0 var(--space-2); padding-left: 1.25rem; line-height: 1.65; max-width: 68ch; color: var(--ink); }
+.syn-entry { margin: 0; }
+.syn-entry > div { display: flex; flex-wrap: wrap; column-gap: 0.5rem; }
+.syn-entry dt { color: var(--ink-2); font-weight: 600; }
+.syn-entry dd { margin: 0; min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
+.syn-list > li:has(> .syn-entry) + li { margin-top: var(--space-2); }
 .syn-source { margin: var(--space-5) 0 0; font-size: 0.82rem; color: var(--ink-3); }
 
 /* The headline answer stands out as a dark callout, whatever the synthesizer calls it. */
