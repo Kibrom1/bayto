@@ -92,7 +92,7 @@ from .budget import session_usage
 from .change_set import build_change_set
 from .summarizer import Summarizer
 from .synthesizer import Synthesizer
-from .turn_summary import TurnSummary
+from .turn_summary import TurnSummary, tools_note
 
 log = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -1132,6 +1132,7 @@ class ModeratorRunner:
         sid = str(self._session_id)
         prompt = await self._build_context(view)
         result: TurnResult | None = None
+        tools: list[dict[str, str]] = []  # kept with the turn, so the final write-up knows who looked at the files
         # The override is passed only for a gateway seat, so every other seat calls run_turn exactly as before.
         override = {"env": env, "model": model} if env or model else {}
         limit = self._config.turn_timeout_seconds or turn_time_limit()
@@ -1141,6 +1142,7 @@ class ModeratorRunner:
                     if isinstance(event, TextDelta):
                         self._pubsub.publish({"type": "turn_delta", "data": {"session_id": sid, "from": participant, "text": event.text}})
                     elif isinstance(event, ToolUse):
+                        tools.append({"name": event.name})
                         self._pubsub.publish({"type": "turn_tool", "data": {"session_id": sid, "from": participant, "name": event.name}})
                     elif isinstance(event, TurnResult):
                         result = event
@@ -1158,7 +1160,7 @@ class ModeratorRunner:
         self._pubsub.publish({"type": "turn_done", "data": {"session_id": sid, "from": participant}})
         await self._conversation.send(
             sender=participant, to=[self._mode.moderator or "moderator"], kind="answer", body=result.text,
-            meta={"tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "cost": result.cost,
+            meta={"tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "cost": result.cost, "tool_calls": tools,
                   **({"provider": provider} if provider else {}), **self._attachment_meta()})
         return True
 
@@ -1564,7 +1566,7 @@ class ModeratorRunner:
     async def _to_turn_summary(self, session, turn: Turn) -> TurnSummary:
         agent = await session.get(Agent, turn.speaker_id)
         return TurnSummary(speaker=agent.role if agent else str(turn.speaker_id),
-                            content=turn.content, round=turn.round or 0)
+                            content=turn.content, round=turn.round or 0, tools=tools_note(turn.tool_calls_json))
 
     # ---------------------------------------------------------------- terminal actions
 

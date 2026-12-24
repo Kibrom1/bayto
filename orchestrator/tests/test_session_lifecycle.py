@@ -15,7 +15,7 @@ from orchestrator.models import Agent, Artifact, Message as MessageRow, Session,
 from orchestrator.modes_registry import DEFAULT_MODES_DIR
 from orchestrator.moderator import FakeSummarizer, FakeSynthesizer, SummaryResult, SynthesisResult
 from orchestrator.moderator.budget import session_usage
-from orchestrator.sandbox.turns import TurnResult
+from orchestrator.sandbox.turns import ToolUse, TurnResult
 
 from fakes import FakeSandboxProvider
 from test_api_sessions import (  # noqa: F401  (fixtures)
@@ -394,3 +394,23 @@ async def test_the_moderators_own_calls_count_towards_the_dollar_cap(tmp_path, l
     assert (row.status, row.stop_reason) == ("finished", "budget_exceeded")
     usage = await session_usage(live_sessionmaker, session_id)
     assert usage.cost >= 0.60 and usage.tokens_in >= 200 and len(sandbox.turns) < 8
+
+
+async def test_the_write_up_is_told_which_tools_each_turn_used(tmp_path, live_sessionmaker):
+    """It used to see only the replies, and wrote that nobody had looked at the files when an agent had."""
+    session_id, _, runner, sandbox = await _runner(live_sessionmaker, tmp_path)
+    answer = sandbox.run_turn
+
+    async def run_turn(sandbox_, role, prompt, **kw):
+        if role == "a":
+            for name in ("Read", "Read", "Grep"):
+                yield ToolUse(name)
+        async for event in answer(sandbox_, role, prompt, **kw):
+            yield event
+
+    sandbox.run_turn = run_turn
+    await runner.run_once()
+    await runner.run_once()
+    async with live_sessionmaker() as db:
+        turns = (await db.scalars(select(Turn).where(Turn.session_id == session_id).order_by(Turn.seq))).all()
+        assert [(await runner._to_turn_summary(db, t)).tools for t in turns] == ["Read x2, Grep", "none"]
