@@ -56,6 +56,25 @@ beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('SessionSetup', () => {
+  it('removes the new session when it cannot start, and shows why', async () => {
+    const user = userEvent.setup()
+    mockApi()
+    const api = vi.mocked(fetch).getMockImplementation()!
+    const removed: string[] = []
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/start')) return json({ detail: { error: { code: 'moderator_login', detail: 'The login expired' } } }, 503)
+      if (init?.method === 'DELETE') { removed.push(String(input)); return new Response(null, { status: 204 }) }
+      return api(input, init)
+    })
+    renderSetup()
+    await user.click((await screen.findAllByRole('button', { name: /add to roster/i }))[0])
+    await user.click(screen.getAllByRole('button', { name: /add to roster/i })[0])
+    await user.click(screen.getByRole('button', { name: /start session/i }))
+    expect(await screen.findByText(/the login expired/i)).toBeInTheDocument()
+    expect(removed).toHaveLength(1)
+    expect(removed[0]).toMatch(/\/sessions\/s9$/)
+  })
+
   it('shows the explorer, builds a roster and updates the estimate', async () => {
     const user = userEvent.setup()
     mockApi()

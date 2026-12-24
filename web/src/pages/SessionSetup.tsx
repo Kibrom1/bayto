@@ -6,7 +6,7 @@ import {
   getAgentTemplates,
   getModes,
   listTasks,
-  startSession,
+  startNewSession,
   type Task,
   type SessionCreateRequest,
 } from '../api/sessions'
@@ -274,7 +274,7 @@ export function SessionSetup() {
         await setLocalFallback(taskId, fbOn, fbModel || null)
       }
       const { session } = await createSession(req)
-      await startSession(session.id)
+      await startNewSession(session.id)
       navigate(`/room/${session.id}`)
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : String(err))

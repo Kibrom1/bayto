@@ -36,6 +36,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | The task board loaded once, so a finished session kept showing as live; a session being cancelled offered Delete | medium | refresh every 10 s while visible; `cancelling` counts as live | `keeps the statuses current while it is open` | #256 |
+| 2026-12-24 | When a new session could not start (an expired login, say), every retry left another unused session on the task | low | the session is removed again and the reason stays on screen | `removes the new session when it cannot start, and shows why` | #256 |
 | 2026-12-24 | An agent added to a running session had no seat in the sandbox, so its first turn failed and the session paused | high | the sandbox is rebuilt with the current roster before a new seat's first turn | `test_an_agent_added_while_running_gets_a_seat_and_speaks`, `test_a_seat_that_cannot_be_added_pauses_with_the_reason` | #255 |
 | 2026-12-24 | Pressing Start or Resume several times at once launched several runners; two sessions of one task could start together | high | row locks on the session and its task | `test_two_starts_at_once_launch_one_runner`, `test_two_sessions_of_one_task_cannot_start_at_once` | #254 |
 | 2026-12-24 | Restarting Bayto set an ending session back to `active`, so it ran on | high | a relaunch keeps `stopping`/`cancelling` and never revives an ended or paused session | `test_a_restart_finishes_a_stop_instead_of_running_the_session_again`, `test_a_session_ended_while_it_was_relaunching_stays_ended` | #254 |

@@ -42,6 +42,22 @@ afterEach(() => {
 })
 
 describe('TaskBoard', () => {
+  it('keeps the statuses current while it is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let status = 'cancelling'
+      vi.mocked(fetch).mockImplementation(async () => jsonResponse([{ ...TASKS[0], status, output_artifact_id: null }]))
+      render(<MemoryRouter><TaskBoard /></MemoryRouter>)
+      expect(await screen.findByRole('link', { name: 'Open room' })).toBeInTheDocument()
+      expect(screen.queryByLabelText(/more actions/i)).toBeNull() // still winding down: nothing to delete yet
+      status = 'finished'
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await screen.findByRole('link', { name: 'View result' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('lists tasks from GET /tasks with status, last session and output artifact', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(TASKS))
 

@@ -37,7 +37,8 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'interrupted', label: 'Interrupted' },
   { id: 'ready', label: 'Not started' },
 ]
-const LIVE = ['active', 'starting', 'stopping']
+const LIVE = ['active', 'starting', 'stopping', 'cancelling']
+const REFRESH_MS = 10_000
 const DONE = ['finished', 'completed']
 
 function matches(task: Task, f: Filter): boolean {
@@ -60,7 +61,7 @@ const isChangeReady = (t: Task) => !!t.output_artifact_id && !!t.workspace
 
 function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void) {
   const status = task.status ?? ''
-  const live = ['active', 'starting', 'stopping'].includes(status)
+  const live = LIVE.includes(status)
   const paused = status === 'needs_human'
   const done = ['finished', 'completed'].includes(status)
   const retry = status === 'failed' || status === 'orphaned'
@@ -75,7 +76,7 @@ function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task
       <Link className={`btn ${!room || retry ? 'primary' : 'ghost'}`} to={`/setup/${task.id}`}>
         {!room ? 'Start session' : retry ? 'Retry' : 'New session'}
       </Link>
-      {!['active', 'starting', 'stopping'].includes(task.status ?? '') && (
+      {!live && (
         <details
           className="row-menu"
           onKeyDown={(e) => {
@@ -137,11 +138,18 @@ export function TaskBoard() {
 
   function refresh() {
     listTasks()
-      .then(setTasks)
+      .then((ts) => { setTasks(ts); setError(null) })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
   }
 
-  useEffect(refresh, [])
+  // Sessions run for minutes on their own: keep the statuses current while someone is looking at the board.
+  useEffect(() => {
+    refresh()
+    const tick = () => { if (!document.hidden) refresh() }
+    const t = setInterval(tick, REFRESH_MS)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick) }
+  }, [])
 
   async function archive(task: Task) {
     setActionError(null)
