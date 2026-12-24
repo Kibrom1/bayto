@@ -36,6 +36,7 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A note written to a paused session, or a document added to it, did not appear in the transcript until Resume, so it looked lost | medium | the room fetches the transcript again after each of them | `fetches the transcript again after a note to a paused session, whose stream has ended`; in the browser | #277 |
 | 2026-12-24 | Documents can only be added inside a running session, so the first agent spoke, and was paid for, before it could see them | medium | "Wait for my documents" on the setup page opens the room paused; Start sets the team going | `test_a_session_can_open_paused_and_take_documents_before_anyone_speaks`; in the browser with two quotes | #276 |
 | 2026-12-24 | An attached document was paid for in full on every turn, because each turn is a new process and nothing in the message was reused | medium | whole documents are sent as a block of their own, marked for caching, so a seat pays full price only the first time | `test_reference_material_is_a_block_of_its_own_marked_for_caching`, `test_a_refused_cache_mark_runs_the_turn_again_as_plain_text`; live, one seat's turn went from $0.077 to $0.033 | #275 |
 | 2026-12-24 | In open chat the last speaker could get the floor again while others had a hand up | low | everyone else with a hand up goes first | `test_the_last_speaker_goes_on_only_if_nobody_else_wants_the_floor` | #275 |

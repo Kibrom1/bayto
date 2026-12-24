@@ -32,11 +32,13 @@ export interface RoomRailProps {
   waiting?: boolean
   /** Toast through the room's flash helper. */
   flash: (text: string, isError?: boolean) => void
+  /** The attached documents were loaded or changed; the server writes a note to the transcript for a change. */
+  onContext?: () => void
   /** Reload the session after a seat changes. */
   onChanged?: () => void
 }
 
-export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, display, hue, live, catalog, summary, canEdit, waiting = false, flash, onChanged }: RoomRailProps) {
+export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, display, hue, live, catalog, summary, canEdit, waiting = false, flash, onContext, onChanged }: RoomRailProps) {
   const roster = detail.turn_counts ?? []
   const [tab, setTab] = useState<Tab | null>(null)
   const [ctxCount, setCtxCount] = useState(0)
@@ -164,7 +166,7 @@ export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, dis
 
       {canEdit && (
         <div className="rail-panel" id="rail-panel-context" data-panel="context">
-          <ContextCard taskId={detail.task_id} sessionId={sessionId} roles={roles} onCount={setCtxCount} />
+          <ContextCard taskId={detail.task_id} sessionId={sessionId} roles={roles} onCount={(n) => { setCtxCount(n); onContext?.() }} />
         </div>
       )}
 

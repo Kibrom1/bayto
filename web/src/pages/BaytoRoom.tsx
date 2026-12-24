@@ -138,7 +138,8 @@ export function BaytoRoom() {
 
 function Room({ sessionId }: { sessionId?: string }) {
   const [session, setSession] = useState<SessionDetailOut | null>(null)
-  const { messages: allMessages, rollingSummary, live, connected } = useSessionEvents(sessionId || '', session?.status)
+  const [noted, setNoted] = useState(0) // times the person added something while no stream was open to bring it back
+  const { messages: allMessages, rollingSummary, live, connected } = useSessionEvents(sessionId || '', session?.status, noted)
   const messages = useMemo(() => allMessages.filter(isConversational), [allMessages])
   const [error, setError] = useState<string | null>(null)
   const [goneId, setGoneId] = useState<string | null>(null) // the session the server said does not exist
@@ -312,6 +313,7 @@ function Room({ sessionId }: { sessionId?: string }) {
     try {
       await interjectSession(sessionId, body, target === '*' ? undefined : [target])
       setDraft('')
+      if (paused) setNoted((n) => n + 1)
     } catch (err) {
       flash(err instanceof ApiError && err.status === 409
         ? "This session isn't running, so your message wasn't delivered. If you restarted the orchestrator, resume the session or start a new one."
@@ -624,6 +626,7 @@ function Room({ sessionId }: { sessionId?: string }) {
           summary={rollingSummary ? splitVerdict(rollingSummary).text : null}
           canEdit={canSend || paused}
           waiting={waiting}
+          onContext={() => { if (paused) setNoted((n) => n + 1) }}
           flash={flash}
           onChanged={loadSession}
         />
