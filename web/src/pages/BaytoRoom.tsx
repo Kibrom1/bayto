@@ -111,8 +111,32 @@ function MoreBudget({ spent, cap, onContinue }: { spent: number; cap: number | n
   )
 }
 
+function FollowUp({ onAsk }: { onAsk: (question: string) => Promise<void> }) {
+  const [question, setQuestion] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function ask() {
+    if (busy || !question.trim()) return
+    setBusy(true)
+    await onAsk(question.trim())
+    setBusy(false)
+  }
+  return (
+    <form className="follow-up" onSubmit={(e) => { e.preventDefault(); void ask() }}>
+      <textarea aria-label="Ask this team a follow-up question" rows={1} value={question} placeholder="Ask this team about its answer…"
+        onChange={(e) => setQuestion(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask() } }} />
+      <button type="submit" className="btn primary" disabled={busy || !question.trim()}>Ask</button>
+    </form>
+  )
+}
+
+/** One room per session: going from one session to the next must not carry the old conversation along. */
 export function BaytoRoom() {
   const { sessionId } = useParams<{ sessionId: string }>()
+  return <Room key={sessionId} sessionId={sessionId} />
+}
+
+function Room({ sessionId }: { sessionId?: string }) {
   const [session, setSession] = useState<SessionDetailOut | null>(null)
   const { messages: allMessages, rollingSummary, live, connected } = useSessionEvents(sessionId || '', session?.status)
   const messages = useMemo(() => allMessages.filter(isConversational), [allMessages])
@@ -261,9 +285,9 @@ export function BaytoRoom() {
     flash('Transcript downloaded')
   }
 
-  async function continueWithSameTeam() {
+  async function continueWithSameTeam(question?: string) {
     try {
-      const made = await continueSession(sessionId!)
+      const made = await continueSession(sessionId!, question)
       await startNewSession(made.session.id)
       navigate(`/room/${made.session.id}`)
     } catch (err) {
@@ -323,6 +347,8 @@ export function BaytoRoom() {
   // A paused session still accepts a message: it waits in the log and the agents see it after Resume.
   const canType = canSend || paused
   const sendBlocked = finished ? 'ended' : paused ? 'paused' : canSend ? null : 'starting'
+  // A Build's result is a branch, not an answer to discuss.
+  const canAsk = status === 'finished' && !!modeName && modeName !== 'build' && !session.archived_at
   const costCap: number | null = session.budget?.dollars ?? session.budget?.max_cost ?? null
   // Out of budget, not out of ideas: the same session can carry on from its last turn.
   const moreBudget = !session.archived_at && (
@@ -399,6 +425,12 @@ export function BaytoRoom() {
         </div>
       </header>
 
+      {session.follow_up && (
+        <div className="notice follow-up-of">
+          <strong>Follow-up question:</strong> {session.follow_up.question}{' '}
+          <Link to={`/room/${session.follow_up.session_id}`}>See the earlier answer</Link>
+        </div>
+      )}
       {confirmDelete && (
         <ConfirmDialog
           title="Delete this session?"
@@ -441,7 +473,7 @@ export function BaytoRoom() {
             {!session.failure_reason && ' Check the orchestrator log on the Services page for the "failed to start" line.'}
             {' '}<Link to="/services">Open Services &amp; logs</Link></p>
           {session.stop_reason === 'budget_exceeded' ? moreBudget : modeName !== 'build' && (
-            <p className="notice-actions"><button type="button" className="btn primary" onClick={continueWithSameTeam}>Retry with same team</button></p>
+            <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Retry with same team</button></p>
           )}
           {session.failure_reason && (
             <details className="notice-details">
@@ -465,7 +497,7 @@ export function BaytoRoom() {
           <p className="notice-line"><strong>This session was interrupted.</strong> The app restarted while it was running, so its team is gone. The conversation so far is kept below.
             {modeName !== 'build' && ' The new session is told what was said so far.'}</p>
           {modeName !== 'build' && (
-            <p className="notice-actions"><button type="button" className="btn primary" onClick={continueWithSameTeam}>Continue with the same team</button></p>
+            <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Continue with the same team</button></p>
           )}
         </div>
       )}
@@ -492,7 +524,7 @@ export function BaytoRoom() {
           <div className="transcript-scroll" ref={scrollRef} onScroll={onScroll} tabIndex={0} role="region" aria-label="Conversation">
             <h2 className="sr-only">Transcript</h2>
             <ChangeSet artifacts={results} sessionId={sessionId} />
-            <Synthesis title={taskTitle ?? 'Discussion'} artifacts={results} />
+            <Synthesis title={session.follow_up?.question ?? taskTitle ?? 'Discussion'} artifacts={results} />
             {status === 'stopping' && artifacts.length === 0 && <p className="empty">Writing the final synthesis…</p>}
             <div className="transcript-inner" role="log" aria-live="polite" aria-label="Transcript">
               {messages.length === 0 && liveEntries.length === 0 && (
@@ -540,8 +572,8 @@ export function BaytoRoom() {
 
           {sendBlocked === 'ended' ? (
             <div className="ended-bar">
-              <span>Session ended.</span>
-              <Link className="btn primary" to={`/setup/${session.task_id}`}>Start a new session</Link>
+              {canAsk ? <FollowUp onAsk={continueWithSameTeam} /> : <span>Session ended.</span>}
+              <Link className={`btn${canAsk ? '' : ' primary'}`} to={`/setup/${session.task_id}`}>Start a new session</Link>
               <button type="button" className="btn" aria-label="Export decision record" onClick={() => run(() => exportSession(sessionId!), 'Decision record downloaded')}>Export</button>
             </div>
           ) : (

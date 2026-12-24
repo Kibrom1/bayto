@@ -36,6 +36,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | After a discussion there was no way to ask about its answer: a new session started the whole task again | high | "Ask this team about its answer" in a finished room starts a session with the same team, the earlier answer and the question | `test_a_finished_team_can_be_asked_a_follow_up_question`, `test_a_follow_up_gives_the_seats_and_the_write_up_the_earlier_answer_and_the_question`; live | #271 |
+| 2026-12-24 | Going from one room straight to the next kept the old conversation and its message counter | medium | one room instance per session | `BaytoRoom.test.tsx` | #271 |
 | 2026-12-24 | The setup page estimated $12 for Builds that cost about $0.60 | medium | the estimate uses what the person's last whole sessions of that mode cost (from three on) and says so; the Build fallback is $1 a seat instead of $3 | `test_a_mode_says_what_its_past_sessions_cost`, `SessionSetup.test.tsx` | #270 |
 | 2026-12-24 | Every moderator call carried Claude Code's coding instructions, the person's own plugins and CLAUDE.md, and left a folder in `~/.claude/projects` | medium | own system prompt, safe mode, no session file; the smallest call fell from 3,167 to 920 input tokens | `test_moderator_calls_carry_only_what_the_moderator_needs`; live | #270 |
 | 2026-12-24 | On the setup page "Add to roster" covered the agents' tags, and all of these buttons had the same name for a screen reader | low | the button reads "Add" and is named after its agent; long tags wrap | browser at 1211 px | #270 |

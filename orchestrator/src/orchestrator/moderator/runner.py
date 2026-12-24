@@ -183,6 +183,7 @@ def looks_like_platform_limit(text: str | None) -> bool:
 
 
 _TURN_SHARE_WARN = 0.25   # one turn that used this share of the dollar budget is worth saying so
+FOLLOW_UP_ANSWER_CHARS = 8_000  # of the earlier answer, given with a question about it
 _TOTAL_SHARE_WARN = 0.80  # the running total reaching this share is worth saying so, once
 
 
@@ -1204,6 +1205,18 @@ class ModeratorRunner:
         lines.append(f"Expected output: {task.output_type}")
         if task.success_criteria:
             lines.append(f"Success criteria: {task.success_criteria}")
+        if row.follow_up:
+            # Next to the task on purpose: the seats and the final write-up both work from this text.
+            async with self._sessionmaker() as session:
+                answer = await session.scalar(
+                    select(Artifact.content_json).where(Artifact.session_id == uuid.UUID(row.follow_up["session_id"]),
+                                                        Artifact.type == "synthesis").limit(1))
+            if answer:
+                lines.append("The team already worked on this task and gave this answer:\n<earlier_answer>\n"
+                             f"{synthesis_text(answer)[:FOLLOW_UP_ANSWER_CHARS]}\n</earlier_answer>")
+            lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
+                         "about that question. Answer it directly. Do not go through the whole task again, and say so "
+                         "if the question shows that the earlier answer was wrong.")
         ws = task.workspace or {}
         if ws and not self._pipeline:
             lines.append("The project is a git repository. If you have file tools, it is your working directory: read "
