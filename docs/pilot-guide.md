@@ -42,7 +42,7 @@ The Services page in the app can also start and stop Postgres, the API and the o
 
 1. On an empty task list, click **Try a sample discussion**. It creates a real task about release cadence.
 2. Pick a mode (Debate is a good first one) and seat three or four agents. Check the estimated cost and set a dollar cap.
-3. **Start session.** Watch the agents talk. Type into the box to steer them. While it runs you can add a document, a folder or a web page with **Context** in the right-hand column. If the agents need your documents from the start, tick **Wait for my documents** first: the room opens paused, and nobody speaks until you have added them and press **Start**.
+3. **Start session.** Watch the agents talk. Type into the box to steer them. While it runs you can add a document, a folder or a web page with **Context** in the right-hand column. If the agents need your documents from the start, tick **Wait for my documents** first: the room opens paused, and nobody speaks until you have added them and press **Start**. The same box is next to the question you ask a finished team.
 4. **End & synthesize.** You get a synthesis (and a minority report for debates). Use **Copy Markdown** or **Download .md**; **Download transcript** saves the whole conversation.
 5. Try it on your own question next. You can create your own specialist agents with **Create agent**.
 

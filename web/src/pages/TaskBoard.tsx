@@ -350,7 +350,7 @@ export function TaskBoard() {
                   <span className="task-output">{task.output_type}</span>
                   {isChangeReady(task) ? <span className="chip change">{BRANCH_ICON}Change ready</span>
                     : task.change_status ? <span className="chip warn">{BRANCH_ICON}Change needs a look</span>
-                      : task.output_artifact_id && <span className="chip accent">Synthesis ready</span>}
+                      : task.output_artifact_id && <span className="chip">Synthesis ready</span>}
                 </div>
                 <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }), setHistory, setEditing)}</div>
               </li>
