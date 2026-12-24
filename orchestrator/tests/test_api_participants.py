@@ -7,6 +7,7 @@ sbx or Anthropic needed."""
 import uuid
 
 import httpx
+from sqlalchemy import select
 
 from orchestrator.app import app
 from orchestrator.models import Agent, Mode, Session, SessionAgent, Task
@@ -214,3 +215,32 @@ async def test_roster_changes_are_written_to_the_audit_trail(live_sessionmaker, 
     rows = audit_events(span_exporter, session_id=session_id)
     assert [r.action for r in rows] == ["participant.muted", "participant.unmuted", "participant.removed"]
     assert rows[0].task_id is not None and rows[0].subject_id == str(agent_id)
+
+
+async def _set_role(sm, agent_id, role):
+    async with sm() as db:
+        (await db.get(Agent, agent_id)).role = role
+        await db.commit()
+
+
+async def test_a_build_agent_cannot_join_a_discussion(live_sessionmaker):
+    session_id, _ = await _make_live_session(live_sessionmaker)
+    agent_id = await _make_agent(live_sessionmaker)
+    await _set_role(live_sessionmaker, agent_id, "build-developer")
+    async with _client() as client:
+        resp = await client.post(f"/sessions/{session_id}/participants", json={"agent_id": str(agent_id)})
+    assert resp.status_code == 422 and resp.json()["detail"]["error"]["code"] == "invalid_agent"
+
+
+async def test_nobody_can_be_added_to_a_build(live_sessionmaker):
+    """The pipeline only ever calls its own four roles, so an added seat would never speak."""
+    session_id, _ = await _make_live_session(live_sessionmaker)
+    agent_id = await _make_agent(live_sessionmaker)
+    async with live_sessionmaker() as db:
+        build = (await db.execute(select(Mode).where(Mode.name == "build"))).scalar_one_or_none() or Mode(name="build")
+        db.add(build); await db.flush()
+        (await db.get(Session, session_id)).mode_id = build.id
+        await db.commit()
+    async with _client() as client:
+        resp = await client.post(f"/sessions/{session_id}/participants", json={"agent_id": str(agent_id)})
+    assert resp.status_code == 409 and resp.json()["detail"]["error"]["code"] == "build_team_fixed"

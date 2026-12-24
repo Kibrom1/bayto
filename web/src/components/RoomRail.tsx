@@ -110,7 +110,7 @@ export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, dis
       <section className="rail-block rail-panel" id="rail-panel-team" data-panel="team" aria-label="Roster">
         <div className="roster-head">
           <h2>Roster</h2>
-          {canEdit && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add agent</button>}
+          {canEdit && !roles.some((r) => r.startsWith('build-')) && <button type="button" className="btn sm" onClick={() => setAdding(true)}>Add agent</button>}
         </div>
         {visible.length === 0 && <p className="hint">Agents appear here once the session starts.</p>}
         {visible.length > 0 && (
@@ -221,7 +221,7 @@ function AddAgentDialog({ taken, onClose, onPick }: { taken: string[]; onClose: 
   useEffect(() => {
     getAgentTemplates().then((a) => setList(Array.isArray(a) ? a : [])).catch((e) => { setList([]); setErr(e instanceof Error ? e.message : String(e)) })
   }, [])
-  const options = (list ?? []).filter((a) => !taken.includes(a.role))
+  const options = (list ?? []).filter((a) => !taken.includes(a.role) && !a.role.startsWith('build-'))
   return (
     <Modal label="Add an agent" onClose={onClose}>
       <div className="modal-body">

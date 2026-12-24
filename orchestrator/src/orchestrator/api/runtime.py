@@ -138,6 +138,39 @@ async def _stop_mirror_after_run(mirror, mirror_task: asyncio.Task) -> None:
         log.exception("final mirror poll failed")
 
 
+def is_reachable(session_runtimes: dict, row: Session) -> bool:
+    """Can the person still say something to this session? While it runs, and while it is paused, also after a restart
+    of Bayto, when a paused session has no runtime until it is resumed."""
+    return row.status == "needs_human" or (row.status in _CRASHABLE and row.id in session_runtimes)
+
+
+async def tell_session(session_runtimes: dict, sessionmaker: async_sessionmaker, session_id: uuid.UUID, *,
+                       to: list[str], body: str):
+    """Put a note from the person in the session's log. A paused session's message files are written directly when it has
+    no runtime; and since nothing copies them to the database while no runner is alive, that is done here, so the note
+    is in the transcript now and not only after Resume."""
+    runtime = session_runtimes.get(session_id)
+    if runtime is not None:
+        conversation, pubsub = runtime.conversation, getattr(runtime, "pubsub", None)
+    else:
+        async with sessionmaker() as db:
+            row = await db.get(Session, session_id)
+            mode = resolve_mode((await db.get(Mode, row.mode_id)).name)
+        session_dir = factory_root() / str(session_id)
+        session_dir.mkdir(parents=True, exist_ok=True)
+        conversation, pubsub = OrchestratorConversation.create(
+            conversation_id=str(session_id), factory_dir=session_dir, mode=mode), None
+    env = await conversation.send(sender="human", to=to, kind="note", body=body)
+    runner = getattr(runtime, "runner_task", None)
+    if runtime is None or (runner is not None and runner.done()):
+        try:
+            await MessageMirror(FileTransport(factory_root() / str(session_id)), sessionmaker, pubsub,
+                                session_id=session_id).poll_once()
+        except Exception:  # the note is saved in the log; the next Resume copies it
+            log.exception("session %s: could not mirror a note", session_id)
+    return env
+
+
 def _on_runner_done(task: asyncio.Task, session_id: uuid.UUID, sessionmaker: async_sessionmaker) -> None:
     """A ModeratorRunner that dies with an exception used to vanish: the exception was only logged when
     the task was garbage-collected, and the session stayed `active` forever with no turns. Record it

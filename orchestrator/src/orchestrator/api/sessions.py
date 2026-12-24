@@ -30,7 +30,8 @@ from ..providers import provider_id_of
 from ..modes_registry import ModeNotFoundError, ModeParseError, resolve_mode
 from .deps import (get_db_sessionmaker, get_hand_raise_scorer_factory, get_login_check, get_sandbox_provider, get_summarizer,
                    get_synthesizer, get_write_up_seams)
-from .runtime import _retire_runtime, factory_root, launch_runner, clear_stage, session_failures, session_stages, stage_seconds
+from .runtime import (_retire_runtime, clear_stage, factory_root, is_reachable, launch_runner, session_failures, session_stages,
+                      stage_seconds, tell_session)
 from .types import LABEL_MAX, MESSAGE_MAX, REASON_MAX, text
 
 log = logging.getLogger(__name__)
@@ -349,8 +350,10 @@ async def interject_session(session_id: uuid.UUID, req: InterjectRequest, reques
     addressed=ADDRESSED hand-raise the next time the runner collects hand-raises (see
     ModeratorRunner._interjected_addressed_hand_raises); round-robin's rotation is
     unaffected either way, since next_seat() never reads message content."""
-    runtime = request.app.state.session_runtimes.get(session_id)
-    if runtime is None:
+    runtimes = request.app.state.session_runtimes
+    async with sessionmaker() as db:
+        row = await db.get(Session, session_id)
+    if row is None or not is_reachable(runtimes, row):
         raise HTTPException(409, detail=_error("not_started", "session is not running"))
     to = req.to or ["*"]
     if to != ["*"]:
@@ -362,7 +365,7 @@ async def interject_session(session_id: uuid.UUID, req: InterjectRequest, reques
                and not any(t.lower().startswith(k + "-") for k in known)]
         if bad:
             raise HTTPException(422, detail=_error("unknown_recipient", f"no participant named {', '.join(bad)}", "to"))
-    env = await runtime.conversation.send(sender="human", to=to, kind="note", body=req.body)
+    env = await tell_session(runtimes, sessionmaker, session_id, to=to, body=req.body)
     async with sessionmaker() as db:  # the text is in the transcript; the log keeps who it went to and how long it was
         session_row = await db.get(Session, session_id)
         audit.emit(action="session.interjected",
@@ -667,7 +670,7 @@ async def add_participant(
     deliberately should never get a surprising silent un-remove from a stale/retried add
     request."""
     async with sessionmaker() as db:
-        await _require_live_session(db, session_id)
+        live = await _require_live_session(db, session_id)
 
         if await db.get(SessionAgent, (session_id, req.agent_id)) is not None:
             raise HTTPException(409, detail=_error(
@@ -676,6 +679,14 @@ async def add_participant(
         agent_row = await db.get(Agent, req.agent_id)
         if agent_row is None or agent_row.archived_at is not None:
             raise HTTPException(404, detail=_error("not_found", f"agent {req.agent_id} not found", "agent_id"))
+        # The same rules as at creation: a seat that can never speak, or that has no place here, must not be added.
+        if (await db.get(Mode, live.mode_id)).name == "build":
+            raise HTTPException(409, detail=_error(
+                "build_team_fixed", "a Build has a fixed team of four; nobody can be added to it", "agent_id"))
+        if (agent_row.role or "").startswith("build-"):
+            raise HTTPException(422, detail=_error("invalid_agent", f"{agent_row.name} only works in a Build session", "agent_id"))
+        if provider_id_of(agent_row.model) != "anthropic" and (problem := seat_model_problem(agent_row.model)):
+            raise HTTPException(422, detail=_error(problem[0], problem[1], "agent_id"))
 
         seat_order = req.seat_order
         if seat_order is None:
