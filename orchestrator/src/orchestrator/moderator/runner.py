@@ -183,6 +183,7 @@ def looks_like_platform_limit(text: str | None) -> bool:
 
 
 _TURN_SHARE_WARN = 0.25   # one turn that used this share of the dollar budget is worth saying so
+MAX_BUILD_FOLLOW_UPS = 3  # newest answers to follow-up questions a Build is given besides the task's own answer
 FOLLOW_UP_ANSWER_CHARS = 8_000  # of the earlier answer, given with a question about it
 _TOTAL_SHARE_WARN = 0.80  # the running total reaching this share is worth saying so, once
 
@@ -1346,13 +1347,22 @@ class ModeratorRunner:
             if self._pipeline:
                 # "Continue as Build": an earlier discussion's final synthesis is the brief to build from
                 # (the rolling summary alone drops the decision and the dissent).
-                earlier = (await session.execute(
-                    select(Artifact.content_json).join(SessionRow, SessionRow.id == Artifact.session_id)
+                rows = (await session.execute(
+                    select(Artifact.content_json, SessionRow.follow_up).join(SessionRow, SessionRow.id == Artifact.session_id)
                     .where(SessionRow.task_id == row.task_id, SessionRow.id != self._session_id,
                            SessionRow.archived_at.is_(None), Artifact.type == "synthesis")
-                    .order_by(SessionRow.started_at.desc().nulls_last()).limit(1)
-                )).scalars().all()
-                prev_summaries += [f"Earlier synthesis: {json.dumps(c)[:6000]}" for c in earlier]
+                    .order_by(SessionRow.started_at.desc().nulls_last())
+                )).all()
+                # The answer to a follow-up question is only about that question: go back to the one about the task.
+                earlier = []
+                for content, follow_up in rows:
+                    if follow_up and len(earlier) >= MAX_BUILD_FOLLOW_UPS:
+                        continue
+                    earlier.append(content)
+                    about = f" (newer, only about the follow-up question: {follow_up['question']})" if follow_up else ""
+                    prev_summaries.append(f"Earlier synthesis{about}: {json.dumps(content)[:6000]}")
+                    if not follow_up:
+                        break
                 # The newest is given above; older ones stay reachable through recall, within its budget.
                 given = {synthesis_text(c) for c in earlier}
                 recall_sources = [s for s in recall_sources if s.kind != "synthesis" or s.text not in given]

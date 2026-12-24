@@ -31,9 +31,9 @@ describe('Synthesis', () => {
   })
 
   it('puts the answer first whatever order the fields arrive in', () => {
-    const a = [{ ...arts[0], content_json: { reasons: ['r'], next_steps: 'n', decision: 'd' } }]
+    const a = [{ ...arts[0], content_json: { reasons: ['r'], verdict: 'v', next_steps: 'n', decision: 'd' } }]
     render(<Synthesis title="T" artifacts={a} />)
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Decision', 'Reasons', 'Next steps'])
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Decision', 'Verdict', 'Reasons', 'Next steps'])
     expect(synthesisMarkdown('T', a)).toMatch(/^# T\n\n## Decision/)
   })
 })

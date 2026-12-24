@@ -73,4 +73,5 @@
 .past-sessions li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
 .past-sessions a { color: var(--ink); font-weight: 600; }
 .past-sessions a { margin-right: auto; }
+.past-question { order: 2; flex-basis: 100%; color: var(--ink-2); font-size: 0.92rem; }
 .past-meta { order: 1; flex-basis: 100%; color: var(--ink-3); font-size: 0.88rem; }

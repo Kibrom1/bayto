@@ -449,6 +449,7 @@ class TaskSessionOut(BaseModel):
     ended_at: datetime | None
     archived_at: datetime | None
     has_result: bool
+    question: str | None = None  # the follow-up it answers; null = the task itself
 
 
 @router.get("/tasks/{task_id}/sessions", response_model=list[TaskSessionOut])
@@ -465,7 +466,8 @@ async def list_task_sessions(task_id: uuid.UUID,
         done = set((await db.scalars(select(Artifact.session_id).where(
             Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s, _ in rows])))).all())
         return [TaskSessionOut(id=s.id, status=s.status, mode=mode, started_at=s.started_at, ended_at=s.ended_at,
-                               archived_at=s.archived_at, has_result=s.id in done) for s, mode in rows]
+                               archived_at=s.archived_at, has_result=s.id in done,
+                               question=(s.follow_up or {}).get("question")) for s, mode in rows]
 
 
 @router.get("/tasks/{task_id}/usage-report", response_model=dict)

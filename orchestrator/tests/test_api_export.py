@@ -47,6 +47,17 @@ async def _seed(sm, *, status="finished", synthesis=True):
         return s.id
 
 
+async def test_export_of_a_follow_up_says_which_question_it_answers(client, live_sessionmaker):
+    sid = await _seed(live_sessionmaker)
+    assert "## Follow-up question" not in (await client.get(f"/sessions/{sid}/export", params={"format": "md"})).text
+    async with live_sessionmaker() as db:
+        (await db.get(Session, sid)).follow_up = {"question": "And Easter?\n# not a heading", "session_id": "earlier-id"}
+        await db.commit()
+    md = (await client.get(f"/sessions/{sid}/export", params={"format": "md"})).text
+    assert "## Follow-up question" in md and "And Easter?" in md and "earlier-id" in md
+    assert md.index("## Follow-up question") < md.index("## Synthesis")
+
+
 async def test_export_has_all_sections_and_headers(client, live_sessionmaker):
     sid = await _seed(live_sessionmaker)
     r = await client.get(f"/sessions/{sid}/export", params={"format": "md"})

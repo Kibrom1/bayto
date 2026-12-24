@@ -43,7 +43,7 @@ afterEach(() => {
 
 describe('TaskBoard', () => {
   it('does not call a task with only archived sessions "Not started", and lists those sessions', async () => {
-    const past = [{ id: 's9', status: 'finished', mode: 'debate', started_at: '2026-12-01T10:00:00Z', ended_at: null, archived_at: '2026-12-02T10:00:00Z', has_result: true }]
+    const past = [{ id: 's9', status: 'finished', mode: 'debate', started_at: '2026-12-01T10:00:00Z', ended_at: null, archived_at: '2026-12-02T10:00:00Z', has_result: true, question: 'And Easter?' }]
     vi.mocked(fetch).mockImplementation(async (url) => jsonResponse(String(url).endsWith('/sessions') ? past : [{ ...TASKS[1], session_count: 1 }]))
     render(<MemoryRouter><TaskBoard /></MemoryRouter>)
     expect(await screen.findByText('Archived', { selector: '.chip' })).toBeInTheDocument()
@@ -54,6 +54,7 @@ describe('TaskBoard', () => {
     const dialog = screen.getByRole('dialog', { name: 'Past sessions' })
     expect(await within(dialog).findByRole('link')).toHaveAttribute('href', '/room/s9')
     expect(within(dialog).getByText('Archived', { selector: '.chip' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Follow-up: And Easter?')).toBeInTheDocument()
   })
 
   it('offers past sessions in the menu only when there is more than one', async () => {

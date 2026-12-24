@@ -36,6 +36,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A Build started after a follow-up would have been given only the follow-up's answer, not the decision itself | high | a Build gets the task's newest answer and up to three newer follow-up answers, each marked with its question | `test_a_build_gets_the_tasks_answer_and_the_newest_follow_ups` | #271 |
+| 2026-12-24 | A debate's result opened with who argued better, and the decision came second | low | answer, decision and recommendation come before the verdict, in the room and in the export | `Synthesis.test.tsx`; live | #271 |
 | 2026-12-24 | After a discussion there was no way to ask about its answer: a new session started the whole task again | high | "Ask this team about its answer" in a finished room starts a session with the same team, the earlier answer and the question | `test_a_finished_team_can_be_asked_a_follow_up_question`, `test_a_follow_up_gives_the_seats_and_the_write_up_the_earlier_answer_and_the_question`; live | #271 |
 | 2026-12-24 | Going from one room straight to the next kept the old conversation and its message counter | medium | one room instance per session | `BaytoRoom.test.tsx` | #271 |
 | 2026-12-24 | The setup page estimated $12 for Builds that cost about $0.60 | medium | the estimate uses what the person's last whole sessions of that mode cost (from three on) and says so; the Build fallback is $1 a seat instead of $3 | `test_a_mode_says_what_its_past_sessions_cost`, `SessionSetup.test.tsx` | #270 |

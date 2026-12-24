@@ -94,6 +94,8 @@ export interface TaskSession {
   ended_at: string | null
   archived_at: string | null
   has_result: boolean
+  /** The follow-up question it answers, when it is not about the task itself. */
+  question?: string | null
 }
 
 /** Every session of a task, latest first, archived ones too (GET /tasks/{id}/sessions). */
