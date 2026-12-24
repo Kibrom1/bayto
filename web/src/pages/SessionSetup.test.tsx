@@ -21,7 +21,7 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function mockApi(opts: { build?: boolean; workspace?: object | null } = {}) {
+function mockApi(opts: { build?: boolean; workspace?: object | null; modes?: object[] } = {}) {
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.endsWith('/tasks')) {
@@ -33,7 +33,7 @@ function mockApi(opts: { build?: boolean; workspace?: object | null } = {}) {
         permissions: [{ role: 'build-tester', can_run: ['git status'], can_run_tests: false, note: 'Runs the tests.' }] })
     }
     if (url.endsWith('/tasks/task-1/workspace') && init?.method === 'PUT') return json({ task: { id: 'task-1' } })
-    if (url.endsWith('/modes')) return json(opts.build ? [...MODES, BUILD_MODE] : MODES)
+    if (url.endsWith('/modes')) return json(opts.modes ?? (opts.build ? [...MODES, BUILD_MODE] : MODES))
     if (url.endsWith('/agents/templates')) return json(opts.build ? [...AGENTS, ...BUILD_AGENTS] : AGENTS)
     if (url.endsWith('/sessions') && init?.method === 'POST') return json({ session: { id: 's9', status: 'created' } }, 201)
     if (url.endsWith('/start')) return json({ session: { id: 's9', status: 'running' } })
@@ -90,6 +90,18 @@ describe('SessionSetup', () => {
     expect(screen.getByText(/estimated cost/i)).toBeInTheDocument()
     expect(screen.getAllByText(/% of budget cap/i).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /start session/i })).toBeEnabled()
+  })
+
+  it('estimates from what earlier sessions of the mode cost, once there are some', async () => {
+    const user = userEvent.setup()
+    mockApi({ modes: [MODES[0], { ...MODES[1], past_cost: { sessions: 4, per_seat: 0.15, low: 0.58, high: 0.64 } }] })
+    renderSetup()
+    await user.click((await screen.findAllByRole('button', { name: /add to roster/i }))[0])
+    await user.click(screen.getAllByRole('button', { name: /add to roster/i })[0])
+    expect(screen.getByText(/^~\$/)).toHaveTextContent('~$0.30') // two seats, not the usual $1.00
+    expect(screen.getByText('Your last 4 finished sessions in this mode cost $0.58 to $0.64.')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: /^brainstorm/i }))
+    expect(screen.queryByText(/your last/i)).toBeNull()
   })
 
   it('explains what is missing instead of submitting an incomplete setup', async () => {

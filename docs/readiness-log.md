@@ -36,6 +36,9 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | The setup page estimated $12 for Builds that cost about $0.60 | medium | the estimate uses what the person's last whole sessions of that mode cost (from three on) and says so; the Build fallback is $1 a seat instead of $3 | `test_a_mode_says_what_its_past_sessions_cost`, `SessionSetup.test.tsx` | #270 |
+| 2026-12-24 | Every moderator call carried Claude Code's coding instructions, the person's own plugins and CLAUDE.md, and left a folder in `~/.claude/projects` | medium | own system prompt, safe mode, no session file; the smallest call fell from 3,167 to 920 input tokens | `test_moderator_calls_carry_only_what_the_moderator_needs`; live | #270 |
+| 2026-12-24 | On the setup page "Add to roster" covered the agents' tags, and all of these buttons had the same name for a screen reader | low | the button reads "Add" and is named after its agent; long tags wrap | browser at 1211 px | #270 |
 | 2026-12-24 | A session that ran out of budget was a dead end: a Build with its code already committed had to start again from the plan | high | `POST /sessions/{id}/extend` raises the total and carries on in the same session; "New total budget" in the room | `test_extend_*`, `test_a_new_write_up_replaces_the_one_from_an_earlier_ending`; live, a Build stopped at $0.32 finished at $0.62 | #269 |
 | 2026-12-24 | Error messages showed plumbing: "POST /sessions/a32844ba-.../extend failed: 422 ..." before the useful sentence | medium | the app shows only the server's sentence | `errors.test.ts` | #269 |
 | 2026-12-24 | The change set named the wrong command ("exit 0 with_tax"): it took the first word in backticks | medium | the task's test command first, then the command with an exit code on its line | `test_the_command_shown_is_the_one_that_was_run_not_the_first_code_word` | #269 |

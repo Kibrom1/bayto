@@ -36,6 +36,7 @@ interface Mode {
   floor_policy?: string
   turn_policy?: string
   stop_rules?: unknown
+  past_cost?: { sessions: number; per_seat: number; low: number; high: number } | null
 }
 
 const MODE_BLURBS: Record<string, string> = {
@@ -54,10 +55,10 @@ const BUDGET_PRESETS = [
   { label: 'Deep', tokens: 600_000, dollars: 15 },
 ]
 
-// Rough planning figure per seat for a standard-length session; shown as an estimate only.
-// Build seats run tools (read the repo, edit, run tests) and loop on failures, so they cost more.
+// Planning figures per seat until this person has finished a few sessions of the mode (`past_cost` then says what those
+// cost). Live, a discussion took $0.40 to $0.65 a seat. A small Build took $0.15; real tasks read and run more.
 const COST_PER_SEAT = 0.5
-const BUILD_COST_PER_SEAT = 3
+const BUILD_COST_PER_SEAT = 1
 const BUILD_ROLES = ['build-architect', 'build-developer', 'build-tester', 'build-reviewer']
 const isBuildTemplate = (t: { role?: string }) => (t.role ?? '').startsWith('build-')
 
@@ -214,7 +215,9 @@ export function SessionSetup() {
   const cap = parseFloat(dollars)
   // Each seat costs the usual per-seat figure times how its model compares with the default (Opus about 2x, Haiku about 0.2x).
   const seatModel = (t: AgentTemplate) => seatModels[t.id] || t.model
-  const estimate = roster.reduce((sum, t) => sum + (isBuild ? BUILD_COST_PER_SEAT : COST_PER_SEAT) * costFactor(catalog, seatModel(t)), 0)
+  const past = modes?.find((m) => m.id === modeId)?.past_cost ?? null
+  const perSeat = past?.per_seat ?? (isBuild ? BUILD_COST_PER_SEAT : COST_PER_SEAT)
+  const estimate = roster.reduce((sum, t) => sum + perSeat * costFactor(catalog, seatModel(t)), 0)
   const gatewayBuildSeat = isBuild && roster.some((t) => catalog?.models.find((m) => m.id === seatModel(t))?.provider === 'gateway')
   // The developer writes the code the others judge: a small model there tends to loop or break the build.
   const smallDeveloper = isBuild && roster.some((t) => t.role === 'build-developer' &&
@@ -380,8 +383,9 @@ export function SessionSetup() {
                         </span>
                       )}
                     </div>
-                    <button type="button" className={`btn sm${on ? '' : ' primary'}`} aria-pressed={on} onClick={() => toggle(t.id)}>
-                      {on ? 'Remove' : 'Add to roster'}
+                    <button type="button" className={`btn sm${on ? '' : ' primary'}`} aria-pressed={on}
+                      aria-label={on ? `Remove from roster: ${t.name}` : `Add to roster: ${t.name}`} onClick={() => toggle(t.id)}>
+                      {on ? 'Remove' : 'Add'}
                     </button>
                   </li>
                 )
@@ -500,6 +504,7 @@ export function SessionSetup() {
                   {' '}<button type="button" className="btn sm" onClick={() => setDollars(String(suggested))}>Use suggested ${suggested}</button>
                 </p>
               )}
+              {past && <p className="hint">Your last {past.sessions} finished sessions in this mode cost ${past.low.toFixed(2)} to ${past.high.toFixed(2)}.</p>}
               <p className="hint">A planning estimate, not a quote. The session stops before a turn that would cross the dollar cap.</p>
             </div>
           </section>

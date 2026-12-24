@@ -256,3 +256,15 @@ async def test_the_moderator_is_told_its_own_folder_is_not_the_teams_repository(
     await client.run(model="m", system="Write it up.", prompt="p")
     argv = argv_log.read_text()
     assert "Write it up." in argv and "nothing about the team's repository" in argv
+
+
+async def test_moderator_calls_carry_only_what_the_moderator_needs(tmp_path):
+    """No coding instructions (about 2,000 tokens a call), no personal plugins or CLAUDE.md, no session left on disk."""
+    log, out = tmp_path / "log", tmp_path / "o.json"
+    out.write_text(_envelope('{"x": 1}'))
+    client = ClaudeCliClient(binary=_fake_claude(
+        tmp_path, f'printf "%s\\n" "$@" > {log}\necho "safe=$CLAUDE_CODE_SAFE_MODE" >> {log}\ncat {out}\n'))
+    await client.run(model="m", system="You are the moderator.", prompt="q")
+    said = log.read_text().splitlines()
+    assert said[said.index("--system-prompt") + 1] == "You are the moderator."
+    assert "--append-system-prompt" not in said and "--no-session-persistence" in said and said[-1] == "safe=1"

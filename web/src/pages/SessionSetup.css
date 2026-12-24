@@ -24,6 +24,7 @@
 .agent-meta strong { color: var(--ink); font-size: 0.92rem; line-height: 1.2; }
 .agent-meta .muted { font-size: 0.8rem; }
 .agent-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.3rem; }
+.agent-tags .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 .setup-side .table-ring { margin-bottom: var(--space-4); }
 .roster-list li { display: flex; align-items: center; gap: var(--space-2); padding: 0.35rem 0; border-top: 1px solid var(--line); }
