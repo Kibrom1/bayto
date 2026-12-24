@@ -36,6 +36,8 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | A debate was one more friendly discussion: seats were never told the mode, both agreed in their first turns, and the write-up said nobody argued the other side | high | each mode has a `seat_prompt_hint`; debaters test the main alternative and stop repeating themselves | `test_seats_are_told_how_their_mode_works`; same question live before and after | #267 |
+| 2026-12-24 | Two agents with nothing new still had to repeat themselves three times before a debate ended | medium | when seats take turns, one lap without a new argument is enough (never below 2 turns) | `test_a_lap_without_a_new_argument_ends_a_round_robin_discussion` | #267 |
 | 2026-12-24 | `POST /sessions` dropped a misspelled budget field and ran with no spending cap | high | unknown budget fields are a 422 | `test_api_sessions.py` (budget cases) | #266 |
 | 2026-12-24 | Seats sent without a number had no defined speaking order | medium | they speak in the order they were listed | `test_seats_without_a_number_speak_in_the_order_they_were_listed` | #266 |
 | 2026-12-24 | A task's title, brief, output type and success criteria could not be changed after creating it | medium | Edit task (`PUT /tasks/{id}`), refused while a session runs; `GET /tasks` includes the success criteria | `test_a_task_can_be_edited_unless_a_session_is_running`; TaskBoard test; browser | #266 |

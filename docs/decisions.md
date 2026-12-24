@@ -260,3 +260,7 @@ A turn starts in the task's repository, but models often write `git -C /home/age
 
 ## 2026-12-24: a task can be edited, but not while a session runs
 Every turn builds its prompt from the task as stored, so an edit during a session would change the question in the middle of the discussion. `PUT /tasks/{id}` therefore answers 409 while a session is starting, running or ending. A paused session may be edited, and its agents see the new wording on resume. Finished write-ups are not touched. The edit takes the same row lock as a session start.
+
+## 2026-12-24: every mode tells its seats how it works
+Mode files steered the turn order, the stop rules and the final write-up, but the agents were only told they were in "a discussion" and should build on what others said. In a live debate both agreed at once and nobody argued the other side. `seat_prompt_hint` in `modes/*.yaml` is now part of every discussion turn. A debater must answer the strongest point against its position and, if nobody has, make the honest case for the main alternative, without inventing facts to keep a side alive. All modes ask for a short reply instead of a repeat when there is nothing new.
+With seats speaking in order, a discussion now ends after one lap without a new argument (at least 2 turns, at most the mode's `stale_argument_turns`), because everybody had the chance to add one. Raise-hand and phased modes keep their own limits.

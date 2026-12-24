@@ -555,11 +555,20 @@ class ModeratorRunner:
                 return "max-rounds"
             # Staleness is a discussion measure (no new argument); a build turn that edits files and runs
             # tests can legitimately add no "argument", so a pipeline never stops on it.
-            if not self._pipeline and row.stale_argument_count >= self._stop_rules.stale_argument_turns:
+            if not self._pipeline and row.stale_argument_count >= self._stale_limit(view):
                 return "no-new-arguments"
             if await self._budget_exceeded(row):
                 return "budget-exceeded"
         return None
+
+    def _stale_limit(self, view: ConversationView) -> int:
+        """Turns without a new argument that end the discussion. When seats take turns in order, one lap is enough:
+        everybody had the chance to add something and nobody did. A third turn between two agents only repeated the
+        first. Never below 2, so one short reply cannot end it. Phases have their own limits."""
+        limit = self._stop_rules.stale_argument_turns
+        if self._mode.floor_policy != "round-robin" or self._mode.phases:
+            return limit
+        return min(limit, max(2, len([s for s in view.seat_order if s not in view.muted])))
 
     async def _budget_exceeded(self, row: SessionRow) -> bool:
         """Session.budget is nullable (null = uncapped, skip the check); shape assumed to
@@ -1331,6 +1340,10 @@ class ModeratorRunner:
             lines.append("You are taking part in a discussion with other agents. This is the task you are all "
                          "working on; contribute your own view on it, building on what others have said.")
             lines.append(task_text)
+            lines.append("")
+        if self._mode.seat_prompt_hint:
+            # Seats were never told which mode they are in, so a debate was one more friendly discussion.
+            lines.append(self._mode.seat_prompt_hint.strip())
             lines.append("")
         if getattr(self._sandbox_provider, "supports_streaming", False):
             lines.append("Your reply itself is your turn: everyone in the discussion reads it, and nothing else you write "

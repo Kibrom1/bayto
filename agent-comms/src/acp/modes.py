@@ -30,6 +30,8 @@ class ModeConfig:
     # final-synthesis prompt (e.g. debate's "declare a verdict" vs. brainstorm's "cluster and
     # rank") without a new per-mode synthesizer class.
     synthesis_prompt_hint: str | None = None
+    # What every seat is told on each turn about how this mode works (agent-comms never reads it).
+    seat_prompt_hint: str | None = None
     # M2.12: optional phase metadata for modes that structure discussion into stages (e.g.
     # brainstorm's diverge -> cluster -> synthesize flow).
     phases: list[dict[str, Any]] | None = None
@@ -64,5 +66,6 @@ def load_mode(path: str | Path) -> ModeConfig:
         send=raw.get("send"),
         stop_rules=raw.get("stop_rules"),
         synthesis_prompt_hint=raw.get("synthesis_prompt_hint"),
+        seat_prompt_hint=raw.get("seat_prompt_hint"),
         phases=raw.get("phases"),
     )
