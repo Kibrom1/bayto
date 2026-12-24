@@ -145,6 +145,7 @@ function PastSessions({ task, onClose }: { task: Task; onClose: () => void }) {
                 <span className="past-meta">{s.mode.replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}{s.has_result ? ', has a result' : ''}</span>
                 {statusChip(s.status)}
                 {s.archived_at && <span className="chip">Archived</span>}
+                {s.question && <span className="past-question">Follow-up: {s.question}</span>}
               </li>
             ))}
           </ul>

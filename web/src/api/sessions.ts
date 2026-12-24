@@ -90,6 +90,8 @@ export interface SessionDetailOut {
   archived_at?: string | null
   stage?: string | null
   stage_seconds?: number | null
+  /** What this session answers about an earlier one of the same task. */
+  follow_up?: { question: string; session_id: string } | null
 }
 
 export async function listTasks(): Promise<Task[]> {
@@ -146,8 +148,11 @@ export async function startNewSession(sessionId: string): Promise<void> {
   }
 }
 
-export async function continueSession(sessionId: string): Promise<SessionCreateResponse> {
-  const res = await fetch(`/sessions/${sessionId}/continue`, { method: 'POST' })
+/** A new session with the same team: to pick up an interrupted one, or, with a question, to ask about a finished one's answer. */
+export async function continueSession(sessionId: string, question?: string): Promise<SessionCreateResponse> {
+  const res = await fetch(`/sessions/${sessionId}/continue`, question
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) }
+    : { method: 'POST' })
   if (!res.ok) {
     throw new ApiError(res.status, await parseError(res))
   }

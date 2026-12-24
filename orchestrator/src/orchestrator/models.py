@@ -175,6 +175,8 @@ class Session(Base):
     # Archived: hidden from the task board and left out of the context later sessions on the task are given.
     # The record (transcript, cost) is kept; delete removes it.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"question", "session_id"} when a person asked something about an earlier session's answer; null = the task itself.
+    follow_up: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class SessionAgent(Base):

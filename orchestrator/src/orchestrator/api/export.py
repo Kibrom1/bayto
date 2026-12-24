@@ -43,7 +43,7 @@ def _quote(text: str) -> str:
 
 
 # The database does not keep the writer's order of fields, so the answer goes first (as in web Synthesis.tsx).
-_ANSWER_FIRST = {k: i for i, k in enumerate(("verdict", "decision", "recommendation", "answer"))}
+_ANSWER_FIRST = {k: i for i, k in enumerate(("answer", "decision", "recommendation", "verdict"))}
 
 
 def _render(value: object, depth: int = 0) -> str:
@@ -127,6 +127,10 @@ async def build_record(sessionmaker: async_sessionmaker, session_id: uuid.UUID) 
     out.append(_section("Question", ("**Task:** " + _one_line(title)) +
                         ("\n\n" + _fence(task.brief) if task and task.brief else "\n\n_No brief was written._") +
                         (("\n\n**Success criteria:**\n\n" + _fence(task.success_criteria)) if task and task.success_criteria else "")))
+
+    if sess.follow_up:
+        out.append(_section("Follow-up question", _fence(sess.follow_up["question"]) +
+                            f"\n\nAbout the answer of session {sess.follow_up['session_id']}. This record is only about that question."))
 
     stop = sess.stop_reason
     out.append(_section("Session", "\n".join([

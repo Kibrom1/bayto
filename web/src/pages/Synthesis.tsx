@@ -4,8 +4,9 @@ import { Markdown } from '../components/Markdown'
 // "next_steps" is a field name and reads "Next steps"; a key like "test_prices.py" is a name of its own and stays as it is.
 const label = (key: string) => (/^[a-z0-9]+([_-][a-z0-9]+)*$/i.test(key) ? key.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : key)
 
-// The database does not keep the writer's order of fields, so put the answer first (api/export.py does the same).
-const ANSWER_FIRST = ['verdict', 'decision', 'recommendation', 'answer']
+// The database does not keep the writer's order of fields, so put the answer first (api/export.py does the same). A
+// debate's verdict says who argued better, so it comes after what was decided.
+const ANSWER_FIRST = ['answer', 'decision', 'recommendation', 'verdict']
 function fields(value: object): [string, unknown][] {
   const rank = (k: string) => { const i = ANSWER_FIRST.indexOf(k.toLowerCase()); return i < 0 ? ANSWER_FIRST.length : i }
   return Object.entries(value).sort(([a], [b]) => rank(a) - rank(b))

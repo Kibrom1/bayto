@@ -1130,6 +1130,31 @@ async def test_an_interrupted_session_can_be_continued_with_the_same_team(client
     assert [sa["agent_id"] for sa in body["session_agents"]] == [str(a) for a in agent_ids]
 
 
+async def test_a_finished_team_can_be_asked_a_follow_up_question(client, live_sessionmaker):
+    task_id, mode_id, agent_ids = await _seed(live_sessionmaker)
+    old = (await client.post("/sessions", json={
+        "task_id": str(task_id), "mode_id": str(mode_id),
+        "roster": [{"agent_id": str(a), "seat_order": i} for i, a in enumerate(agent_ids)]})).json()["session"]["id"]
+    ask = {"question": "What if we have no budget?"}
+    assert (await client.post(f"/sessions/{old}/continue", json=ask)).status_code == 409  # it has no answer yet
+    async with live_sessionmaker() as db:
+        (await db.get(Session, uuid.UUID(old))).status = "finished"
+        await db.commit()
+    assert (await client.post(f"/sessions/{old}/continue")).status_code == 409  # nothing to continue without a question
+    assert (await client.post(f"/sessions/{old}/continue", json={"question": "  "})).status_code == 422
+    made = await client.post(f"/sessions/{old}/continue", json=ask)
+    assert made.status_code == 201 and [sa["agent_id"] for sa in made.json()["session_agents"]] == [str(a) for a in agent_ids]
+    new = made.json()["session"]["id"]
+    follow_up = {"question": "What if we have no budget?", "session_id": old}
+    assert (await client.get(f"/sessions/{new}")).json()["session"]["follow_up"] == follow_up
+    # If that one is interrupted, picking it up again keeps the question.
+    async with live_sessionmaker() as db:
+        (await db.get(Session, uuid.UUID(new))).status = "orphaned"
+        await db.commit()
+    again = (await client.post(f"/sessions/{new}/continue")).json()["session"]["id"]
+    assert (await client.get(f"/sessions/{again}")).json()["session"]["follow_up"] == follow_up
+
+
 BUILD_FOUR = ("build-architect", "build-developer", "build-tester", "build-reviewer")
 
 

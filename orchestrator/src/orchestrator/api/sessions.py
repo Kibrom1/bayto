@@ -221,17 +221,25 @@ async def create_session(
         )
 
 
+class ContinueRequest(BaseModel):
+    question: text(MESSAGE_MAX)
+
+
 @router.post("/sessions/{session_id}/continue", status_code=201, response_model=SessionCreateResponse)
-async def continue_session(session_id: uuid.UUID,
+async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = None,
                            sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> SessionCreateResponse:
     """A new session with the same mode, team and budget, for a discussion that was interrupted (the app restarted)
-    or failed. The old session's summary reaches the new one as earlier context on the task. Build sessions are
-    refused: their sandbox and branch are not something to pick up blind."""
+    or failed, or for a question about the answer of a finished one. The old session's summary reaches the new one as
+    earlier context on the task; with a question, its answer does too. Build sessions are refused: their sandbox and
+    branch are not something to pick up blind."""
     async with sessionmaker() as db:
         old = await db.get(Session, session_id)
         if old is None:
             raise HTTPException(404, detail=_error("not_found", "session not found"))
-        if old.status not in ("orphaned", "failed"):
+        if req is not None and old.status != "finished":
+            raise HTTPException(409, detail=_error("invalid_transition",
+                                                    f"only a finished session can be asked a follow-up question (this one is {old.status})"))
+        if req is None and old.status not in ("orphaned", "failed"):
             raise HTTPException(409, detail=_error("invalid_transition",
                                                     f"only an interrupted or failed session can be continued (this one is {old.status})"))
         mode_row = await db.get(Mode, old.mode_id)
@@ -243,7 +251,8 @@ async def continue_session(session_id: uuid.UUID,
                                                               SessionAgent.removed_at.is_(None))
                                   .order_by(SessionAgent.seat_order))).scalars().all()
         new = Session(task_id=old.task_id, mode_id=old.mode_id, status=STATUS_CREATED, budget=old.budget,
-                      synthesis_model=old.synthesis_model)
+                      synthesis_model=old.synthesis_model,
+                      follow_up={"question": req.question, "session_id": str(session_id)} if req else old.follow_up)
         db.add(new)
         await db.flush()
         out = []
@@ -258,7 +267,8 @@ async def continue_session(session_id: uuid.UUID,
             out.append(copy)
         if len(out) < 2:
             raise HTTPException(422, detail=_error("roster_too_small", "fewer than two of its agents are still available"))
-        audit.emit(action="session.continued", summary=f"Continued an interrupted session with {len(out)} agents",
+        audit.emit(action="session.continued", summary=f"Asked {len(out)} agents a follow-up question" if req
+                   else f"Continued an interrupted session with {len(out)} agents",
                    task_id=old.task_id, session_id=new.id, subject_type="session", subject_id=new.id,
                    detail={"from_session": str(session_id), "from_status": old.status})
         await db.commit()
@@ -827,6 +837,7 @@ class SessionDetailOut(BaseModel):
     # Why a finished session ended (max_rounds, no_new_arguments, user_stop, ...); null while it runs.
     stop_reason: str | None = None
     archived_at: datetime | None = None
+    follow_up: dict | None = None  # {question, session_id}: what this session answers about an earlier one
 
 
 class SessionDetailResponse(BaseModel):
@@ -869,6 +880,7 @@ async def get_session(
     return SessionDetailResponse(session=SessionDetailOut(
         id=row.id, task_id=row.task_id, mode_id=row.mode_id, status=row.status,
         started_at=row.started_at, ended_at=row.ended_at, round=max_round or 0, budget=row.budget, archived_at=row.archived_at,
+        follow_up=row.follow_up,
         usage=UsageOut(tokens_in=usage.tokens_in, tokens_out=usage.tokens_out, cost=usage.cost),
         turn_counts=[TurnCountOut(participant=role, agent_id=agent_id, turns=count, model=seat_models.get(agent_id), muted=muted)
                      for role, agent_id, count, muted in turn_counts_rows],

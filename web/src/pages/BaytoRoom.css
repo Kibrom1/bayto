@@ -131,12 +131,15 @@
 
 .ended-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) 1.5rem; border-top: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
 .ended-bar > span { margin-right: auto; }
+.follow-up { flex: 1 1 22rem; display: flex; gap: var(--space-2); align-items: center; }
+.follow-up textarea { flex: 1; min-width: 0; resize: vertical; max-height: 10rem; }
 
 /* ---- composer ---- */
 .composer { border-top: 1px solid var(--line); padding: var(--space-3) 1.5rem 0.9rem; background: var(--surface); }
 .composer-row { max-width: 46rem; margin: 0 auto; display: flex; gap: var(--space-2); align-items: flex-end; }
 .composer select,
-.composer textarea {
+.composer textarea,
+.follow-up textarea {
   font: inherit;
   color: var(--ink);
   background: var(--bg);

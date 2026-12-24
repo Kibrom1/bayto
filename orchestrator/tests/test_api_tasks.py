@@ -280,6 +280,7 @@ async def test_a_tasks_archived_and_earlier_sessions_can_still_be_found(live_ses
                             started_at=now - timedelta(hours=h)) for h in (2, 1))
         db.add_all([old, new])
         await db.flush()
+        new.follow_up = {"question": "And Easter?", "session_id": str(old.id)}
         db.add(Artifact(session_id=old.id, type="synthesis", content_json={}, source_turn_ids=[]))
         await db.commit()
         ids = [str(new.id), str(old.id)]
@@ -290,6 +291,7 @@ async def test_a_tasks_archived_and_earlier_sessions_can_still_be_found(live_ses
     assert (listed["last_session_id"], listed["session_count"]) == (None, 2)
     assert [s["id"] for s in sessions] == ids
     assert [s["has_result"] for s in sessions] == [False, True]
+    assert [s["question"] for s in sessions] == ["And Easter?", None]
     assert all(s["archived_at"] and s["mode"] == "m-history" for s in sessions)
     assert missing.status_code == 404
 

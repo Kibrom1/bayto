@@ -180,6 +180,33 @@ describe('BaytoRoom', () => {
     expect(screen.queryByLabelText(/new total budget/i)).toBeNull()
   })
 
+  it('asks the same team a follow-up question and opens the new room empty', async () => {
+    Element.prototype.scrollTo ??= () => {}
+    const posted: [string, unknown][] = []
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (init?.method === 'POST') { posted.push([url, init.body ? JSON.parse(String(init.body)) : null]); return reply({ session: { id: 's2' } }, 201) }
+      if (url === '/modes') return reply([{ id: 'm', name: 'debate' }])
+      if (url.endsWith('/artifacts')) return reply({ artifacts: url.includes('s2') ? [] : [{ id: 'a', type: 'synthesis', content_json: { decision: 'Monday' }, source_turn_ids: [] }] })
+      if (!url.startsWith('/sessions/')) return reply([])
+      const second = url.includes('s2')
+      return reply({ session: { id: second ? 's2' : 's1', task_id: 't', mode_id: 'm', status: second ? 'active' : 'finished', started_at: null, ended_at: null,
+        round: 1, budget: null, usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [], stop_reason: second ? null : 'staleness',
+        follow_up: second ? { question: 'And Easter?', session_id: 's1' } : null } })
+    }))
+    render(<MemoryRouter initialEntries={['/room/s1']}><Routes><Route path="/room/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+    const box = await screen.findByLabelText('Ask this team a follow-up question')
+    const source = (EventSource as any).instances.at(-1)
+    act(() => source.onmessage({ data: JSON.stringify({ kind: 'answer', to: ['*'], from: 'pm', message_id: 'm1', seq: 9, body: 'the first talk', meta: {} }) }))
+    expect(await screen.findByText('the first talk')).toBeInTheDocument()
+    await userEvent.type(box, 'And Easter?{Enter}')
+    expect(await screen.findByText('Follow-up question:')).toBeInTheDocument()
+    expect(posted).toEqual([['/sessions/s1/continue', { question: 'And Easter?' }], ['/sessions/s2/start', null]])
+    expect(screen.queryByText('the first talk')).toBeNull() // the old conversation stays in its own room
+    expect((EventSource as any).instances.at(-1).url).toBe('/sessions/s2/events?since_seq=0')
+    expect(screen.getByRole('link', { name: 'See the earlier answer' })).toHaveAttribute('href', '/room/s1')
+  })
+
   it('says why a finished session ended', async () => {
     const body = JSON.stringify({ session: {
       id: 'session-123', task_id: 't', mode_id: 'debate', status: 'finished', started_at: null, ended_at: null,

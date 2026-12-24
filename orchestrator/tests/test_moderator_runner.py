@@ -1238,6 +1238,27 @@ async def test_build_prompt_bounds_what_it_carries_from_earlier_sessions(tmp_pat
     assert prompt.count("Earlier synthesis") == 1 and "Earlier synthesis: {\"decision\": \"synthesis-5\"}" in prompt
 
 
+async def test_a_build_gets_the_tasks_answer_and_the_newest_follow_ups(tmp_path, live_sessionmaker):
+    from datetime import datetime, timedelta, timezone
+    session_id, runner, _ = await _build_session(live_sessionmaker, tmp_path, {})
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    async with live_sessionmaker() as db:
+        current = await db.get(Session, session_id)
+        for i in range(7):  # 0 and 1 are about the task, 2 to 6 are follow-ups
+            old = Session(task_id=current.task_id, mode_id=current.mode_id, status="finished", started_at=start + timedelta(days=i),
+                          follow_up={"question": f"question-{i}", "session_id": "x"} if i > 1 else None)
+            db.add(old)
+            await db.flush()
+            db.add(Artifact(session_id=old.id, type="synthesis", content_json={"decision": f"synthesis-{i}"}, source_turn_ids=[]))
+        await db.commit()
+
+    prompt = await runner._build_context(await runner._build_view())
+
+    assert 'Earlier synthesis: {"decision": "synthesis-1"}' in prompt
+    assert [i for i in range(7) if f"question-{i}" in prompt] == [4, 5, 6]
+    assert prompt.count("Earlier synthesis") == 4
+
+
 async def test_build_retries_a_failed_turn_as_a_fresh_turn_and_never_wakes_a_seat(tmp_path, live_sessionmaker):
     session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path, {
         "architect": [None, "Plan.\nVERDICT: planned"],
@@ -1772,3 +1793,36 @@ async def test_a_new_write_up_replaces_the_one_from_an_earlier_ending(tmp_path, 
     async with live_sessionmaker() as session:
         rows = (await session.execute(select(Artifact).where(Artifact.session_id == session_id))).scalars().all()
     assert [(r.type, r.content_json) for r in rows] == [("synthesis", {"new": True})]
+
+
+async def test_a_follow_up_gives_the_seats_and_the_write_up_the_earlier_answer_and_the_question(tmp_path, live_sessionmaker):
+    first = await _make_session(live_sessionmaker, status="finished")
+    async with live_sessionmaker() as session:
+        old = await session.get(Session, first)
+        session.add(Artifact(session_id=first, type="synthesis", content_json={"decision": "Release on Monday"}, source_turn_ids=[]))
+        row = Session(task_id=old.task_id, mode_id=old.mode_id, status="active",
+                      follow_up={"question": "What about Easter Monday?", "session_id": str(first)})
+        session.add(row)
+        await session.commit()
+        session_id = row.id
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mk_mode_config(roles={"moderator": None, "a": None}), policy=RoundRobinFloorPolicy())
+    context = await runner._build_context(await runner._build_view())
+    assert "Release on Monday" in context and "What about Easter Monday?" in context
+    asked = []
+
+    class Spy:
+        async def synthesize(self, view, summary, turns, *, synthesis_prompt_hint=None, **_):
+            asked.append(synthesis_prompt_hint)
+            return SynthesisResult(content_json={}, source_turn_ids=[])
+
+    runner._synthesizer = Spy()
+    await runner._finish(await runner._build_view(), "max-rounds")
+    assert "What about Easter Monday?" in asked[0] and "Release on Monday" in asked[0]
+    # The earlier session may be deleted since: the question still stands.
+    async with live_sessionmaker() as session:
+        await session.execute(delete(Artifact).where(Artifact.session_id == first))
+        await session.commit()
+    text = await runner._task_text()
+    assert "What about Easter Monday?" in text and "earlier_answer" not in text
