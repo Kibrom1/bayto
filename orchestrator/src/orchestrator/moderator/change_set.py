@@ -56,7 +56,7 @@ def _some(paths: list[str], limit: int = 5) -> str:
 
 
 def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: list[tuple[str, str]],
-                     summary: str | None = None, guard_file: Path | None = None, tester_calls: list | None = None) -> dict | None:
+                     summary: str | None = None, decisions: object = None, guard_file: Path | None = None, tester_calls: list | None = None) -> dict | None:
     """`turns` is [(role, content)] in order. Returns the artifact's content_json, or None when there is
     no branch to describe (the pipeline never got as far as creating one)."""
     branch = build_branch_name(session_id)
@@ -96,6 +96,11 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
     if unproven:
         shared.append(f"Nothing shows that `{workspace['test_command']}` passed.")
         open_issues.append(shared[-1] + " Run it yourself before you merge.")
+    # From the write-up, so any shape can arrive. A choice left to the person does not undo a passing, approved change.
+    for choice in decisions if isinstance(decisions, list) else []:
+        if isinstance(choice, str) and choice.strip():
+            shared.append(f"To decide: {choice.strip()}")
+            open_issues.append(shared[-1])
     if not changes["commits"]:
         open_issues.append("No commits landed on the branch.")
     edited, new = uncommitted_on(workspace["repo_path"], branch)

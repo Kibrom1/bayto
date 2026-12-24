@@ -34,7 +34,9 @@ stop_rules:
 synthesis_prompt_hint: >
   Summarise the build for the person who will review and merge it. Begin with the key `summary`: two or three
   sentences that say what the change does and why, as a pull request description would open. Other people read that
-  part, so leave out the agents, the session, the branch and the person's messages. Then cover: what was asked, what was
+  part, so leave out the agents, the session, the branch and the person's messages. Then the key `decisions`: a list
+  with one sentence for each choice that the reports leave to the person, saying what the code does now and what the
+  alternative is; an empty list when there is none. Untested cases and remarks are not decisions. Then cover: what was asked, what was
   changed (files and behaviour), the tests that were run with their commands and results, what the
   reviewer concluded, how many fix cycles it took, and anything left open or that a person should
   double-check. Report only what the transcript shows was actually run; do not infer a passing test.
