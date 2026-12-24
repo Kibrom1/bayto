@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BaytoRoom, endedBanner, friendlyFailure, splitVerdict, stopReasonText } from './BaytoRoom'
+import { BaytoRoom, endedBanner, friendlyFailure, splitVerdict, stageElapsed, stopReasonText } from './BaytoRoom'
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => (
@@ -428,5 +428,20 @@ describe('UX round 2 follow-ups', () => {
     mount('failed', { failure_reason: 'boom' })
     await screen.findByText(/This session failed/)
     expect(screen.queryByText(/appears after the first turns/i)).toBeNull()
+  })
+})
+
+describe('start-up messages', () => {
+  it('says how long a start-up step has been running, but not for a quick one', () => {
+    expect(stageElapsed(undefined)).toBe('')
+    expect(stageElapsed(4)).toBe('')
+    expect(stageElapsed(42)).toBe(' (42 s so far)')
+    expect(stageElapsed(125)).toBe(' (2 min 5 s so far)')
+  })
+
+  it('names an expired sandbox login instead of blaming sandbox creation', () => {
+    const reason = 'while checking the claude login inside the sandbox: SandboxProviderError: the claude login inside the sandbox does not work (Login expired).'
+    expect(friendlyFailure(reason)).toMatch(/Claude login inside the sandbox/)
+    expect(friendlyFailure('SandboxProviderError: boom')).toMatch(/couldn't be created/)
   })
 })

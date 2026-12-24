@@ -29,6 +29,7 @@ from __future__ import annotations
 import collections
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -55,8 +56,10 @@ from .provider import (
     SandboxInfo,
     SandboxProvider,
     SandboxProviderError,
+    SeatSpec,
     failure_cause,
 )
+from .provision import seat_id
 from .turns import TextDelta, ToolUse, TurnEvent, TurnResult, parse_stream_line
 
 log = logging.getLogger(__name__)
@@ -82,8 +85,18 @@ cd "$WORKSPACE_DIR/app"
 model="$(awk -v r="$role" '$1==r {print $4}' "$WORKSPACE_DIR/team.tsv")"
 args=(--model "$model")
 while IFS= read -r flag; do args+=("$flag"); done < "$FACTORY_DIR/tool-flags/$role"
+echo $$ > "$FACTORY_DIR/turn-$role.pid"  # exec keeps this PID, so TURN_KILL can end the turn from another exec
 exec claude -p "${args[@]}" --add-dir "$WORKSPACE_DIR" --append-system-prompt "$(cat "$WORKSPACE_DIR/roles/$role.md")" \
   --output-format stream-json --verbose --include-partial-messages
+'''
+# End a role's (positional $1) headless turn inside the sandbox. Ending the `sbx exec` client on the host does not end the
+# process in the sandbox (see HOLDER_PID below), so an abandoned turn could go on editing the repository. The command
+# line is checked first: the PID file outlives a finished turn and the number may belong to something else by now.
+TURN_KILL = r'''f="$HOME/work/factory/turn-$1.pid"; p="$(cat "$f" 2>/dev/null)"
+[ -n "$p" ] || exit 0
+alive() { tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | grep -q "claude.* -p "; }
+if alive; then kill "$p"; for _ in 1 2 3 4 5 6; do alive || break; sleep 0.5; done; alive && kill -9 "$p"; fi
+rm -f "$f"
 '''
 # The same turn for ONE seat that needs its own model name and environment (a seat on a gateway model). The host cannot
 # hand environment variables to a process inside the sandbox through `sbx exec` (unverified), and putting a token in the
@@ -110,6 +123,25 @@ exec claude -p ping --model "${model:-claude-haiku-5-5}" --max-turns 1 --tools "
 '''
 LOGIN_OK_SECONDS = 120.0   # a passed probe is not repeated for a couple of minutes (same as the host's check)
 LOGIN_PROBE_TIMEOUT = 90.0
+# Which session the team's inbox and state belong to. Exit 0 only if it is already this one (positional $1).
+SESSION_CURRENT_PROBE = r'''[ "$(cat "$HOME/work/factory/session-id" 2>/dev/null)" = "$1" ]'''
+# Hand the team directory to session $1: everything the earlier session's seats wrote is moved (never deleted) out of
+# ~/work, which every seat may read, into ~/.bayto-sessions. What the launcher delivered (tool-flags, roles, team.tsv)
+# stays. The marker is written last, so an interrupted run is simply done again.
+SESSION_RESET = r'''set -eu
+cd "$HOME/work/factory"
+old="$(cat session-id 2>/dev/null || true)"
+dest="$HOME/.bayto-sessions/${old:-unknown}-$(date +%s)-$$"
+mkdir -p "$dest"
+for n in messages reports claims consumed decisions task ready evidence state.json submitted roster.json; do
+  if [ -e "$n" ]; then mv "$n" "$dest/"; fi
+done
+mkdir -p evidence
+printf '%s\n' "$1" > session-id
+'''
+EXEC_TIMEOUT = 60.0      # short commands inside a sandbox: probes, notifications, clean-up
+TURN_KILL_TIMEOUT = 15.0
+SANDBOX_TIMEOUT = 180.0  # stopping, removing and listing sandboxes
 TEAM_READY_PROBE = f'test -f "{TEAM_DIR}/team-started"'
 # Exit 0 only if a holder from an earlier start is still alive and the team came up.
 TEAM_ALIVE_PROBE = f'p=$(cat "{HOLDER_PID}" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" && test -f "{TEAM_DIR}/team-started"'
@@ -311,6 +343,25 @@ def _diff(live: dict[str, str], rows: list[SandboxRow]) -> list[SandboxDrift]:
     return drifts
 
 
+def team_fingerprint(seats: list[SeatSpec], workspace: str | None) -> dict:
+    """What a team sandbox is built from, small enough to keep on its row: the mounted repository and, per seat, a hash
+    of everything provision.write_catalog turns into files."""
+    return {"workspace": workspace, "seats": {
+        seat_id(s.role): hashlib.sha256(
+            json.dumps([s.name, s.brief, s.model, list(s.tools), list(s.deny)]).encode()).hexdigest()[:16]
+        for s in seats}}
+
+
+def team_fits(built: dict | None, wanted: dict | None) -> bool:
+    """Whether a sandbox built as `built` can host `wanted`. Seats that are no longer wanted do no harm, so removing an
+    agent and resuming keeps the sandbox. Unknown on either side (rows from before this was recorded, or no
+    provisioner) counts as a fit: a sandbox is not torn down on a guess."""
+    if not built or not wanted:
+        return True
+    return (built.get("workspace") == wanted["workspace"]
+            and all(built.get("seats", {}).get(role) == h for role, h in wanted["seats"].items()))
+
+
 # The product's sandbox definition lives in the repo (envs/team.sbxenv.yaml). A bare relative path only
 # worked when the orchestrator happened to run from that folder, so resolve it from this file instead.
 DEFAULT_SBXENV = Path(os.environ.get("BAYTO_SBXENV") or Path(__file__).resolve().parents[4] / "envs" / "team.sbxenv.yaml")
@@ -347,7 +398,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
         """Stop the team: end the sandbox-side holder (best effort; the sandbox may already be stopped)
         and drop the host-side client."""
         try:
-            await asyncio.to_thread(self._runner.run, ["exec", sandbox.name, "bash", "-lc", TEAM_KILL])
+            await asyncio.to_thread(self._runner.run, ["exec", sandbox.name, "bash", "-lc", TEAM_KILL], timeout=EXEC_TIMEOUT)
         except Exception:
             pass
         self._drop_client(sandbox.name)
@@ -369,6 +420,24 @@ class LocalSbxSandboxProvider(SandboxProvider):
             raise SandboxCommandError(argv, result.returncode, result.stderr)
         return result
 
+    async def _probe(self, name: str, script: str) -> bool:
+        """Whether `script` exits 0 in the sandbox. No answer in time counts as no, so a stuck `sbx exec` cannot hold
+        up the caller's own deadline."""
+        try:
+            result = await asyncio.to_thread(self._runner.run, ["exec", name, "bash", "-lc", script], timeout=EXEC_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            log.warning("a check inside %s did not answer within %.0f s", name, EXEC_TIMEOUT)
+            return False
+        return result.returncode == 0
+
+    async def _kill_turn(self, name: str, role: str) -> None:
+        """End an abandoned turn's process inside the sandbox (best effort)."""
+        try:
+            await asyncio.to_thread(self._runner.run, ["exec", name, "bash", "-lc", TURN_KILL, "_", role],
+                                    timeout=TURN_KILL_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - never hide why the turn was abandoned
+            log.warning("could not end the abandoned turn of %s in %s: %s", role, name, exc)
+
     def _rm_argv(self, name: str) -> list[str]:
         """`sbx env rm` takes the PATH of the environment file the sandbox was created from, never a name
         (live runs 2026-10-22/23: a bare name was read as a folder, and --auto-approve is create-only). The name goes
@@ -381,7 +450,21 @@ class LocalSbxSandboxProvider(SandboxProvider):
     async def create(self, task_id: uuid.UUID, *, name: str, seats=None, workspace: str | None = None) -> SandboxInfo:
         async with self._sessionmaker() as session:
             row = await session.scalar(select(Sandbox).where(Sandbox.task_id == task_id))
+            team = team_fingerprint(seats, workspace) if self._provisioner is not None and seats else None
+            if row is not None and row.status in ("running", "creating") and not team_fits(row.team, team):
+                # The sandbox was built for another session of this task: other seats, models or briefs, or another
+                # repository mounted. Reusing it would run the old models, or refuse a seat it has never heard of.
+                log.info("sandbox %s was built for a different team; rebuilding it", name)
+                self._drop_client(name)
+                try:
+                    await self._run(self._rm_argv(name), timeout=SANDBOX_TIMEOUT)
+                except SandboxProviderError as exc:
+                    log.warning("could not remove sandbox %s before rebuilding it: %s", name, exc)
+                row.status = "removed"  # committed now: if the build fails, nothing may take the old row for a live team
+                await session.commit()
             if row is None or row.status not in ("running", "creating"):
+                self._login_ok.pop(name, None)  # a new sandbox has its own login
+
                 async def build() -> None:
                     if self._provisioner is not None and seats:
                         if workspace:
@@ -404,18 +487,19 @@ class LocalSbxSandboxProvider(SandboxProvider):
                         raise
                     log.warning("sandbox %s already exists but is not live; removing it and creating it again", name)
                     self._drop_client(name)
-                    await self._run(self._rm_argv(name))
+                    await self._run(self._rm_argv(name), timeout=SANDBOX_TIMEOUT)
                     await build()
                 if row is None:
                     row = Sandbox(
                         task_id=task_id, provider=PROVIDER_NAME, name=name,
-                        status="running", created_at=datetime.now(timezone.utc),
+                        status="running", created_at=datetime.now(timezone.utc), team=team,
                     )
                     session.add(row)
                 else:
                     row.name = name
                     row.status = "running"
                     row.closed_at = None
+                    row.team = team
             await session.commit()
             await session.refresh(row)
             return _sandbox_info(row)
@@ -447,6 +531,18 @@ class LocalSbxSandboxProvider(SandboxProvider):
                 f"`sbx exec -it {name} claude` and /login, then start again")
         self._login_ok[name] = now + LOGIN_OK_SECONDS
 
+    async def begin_session(self, sandbox: SandboxInfo, session_id: uuid.UUID) -> None:
+        def argv(script: str) -> list[str]:
+            return ["exec", sandbox.name, "bash", "-lc", script, "_", str(session_id)]
+        try:
+            current = await asyncio.to_thread(self._runner.run, argv(SESSION_CURRENT_PROBE), timeout=EXEC_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            raise SandboxProviderError(f"{sandbox.name} did not answer within {EXEC_TIMEOUT:.0f} s") from exc
+        if current.returncode == 0:
+            return
+        await self.release_team(sandbox)  # the old seats remember the earlier session and hold its files open
+        await self._run(argv(SESSION_RESET), timeout=EXEC_TIMEOUT)
+
     async def start_team(self, sandbox: SandboxInfo) -> None:
         """Make sure the team is running, and return once it is up.
 
@@ -460,8 +556,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
         if held is not None and held.poll() is None:
             return
         self._drop_client(name)
-        alive = await asyncio.to_thread(self._runner.run, ["exec", name, "bash", "-lc", TEAM_ALIVE_PROBE])
-        if alive.returncode == 0:
+        if await self._probe(name, TEAM_ALIVE_PROBE):
             return  # adopt the running team
         held = self._runner.start(["exec", name, "bash", "-lc", TEAM_SCRIPT])
         self._held[name] = held
@@ -473,8 +568,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
                 tail = held.log_tail()
                 self._drop_client(name)
                 raise SandboxProviderError(f"start-team exec for {name} exited with {code} before the team was up: {tail}")
-            probe = await asyncio.to_thread(self._runner.run, ["exec", name, "bash", "-lc", TEAM_READY_PROBE])
-            if probe.returncode == 0:
+            if await self._probe(name, TEAM_READY_PROBE):
                 return
             if loop.time() >= deadline:
                 tail = held.log_tail()
@@ -505,6 +599,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
         loop = asyncio.get_running_loop()
         pending: asyncio.Future | None = None
         saw_result = False
+        ended = False  # the process finished by itself
         try:
             while True:
                 pending = loop.run_in_executor(None, next, lines, None)
@@ -512,6 +607,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
                 try:
                     line = await asyncio.shield(pending)
                 except SandboxCommandError as exc:
+                    ended = True
                     if not env:
                         raise
                     # The child's stderr can echo its environment; the token must not reach logs or the room.
@@ -519,6 +615,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
                                               stdout_tail=redact(exc.stdout_tail, env)) from None
                 pending = None
                 if line is None:
+                    ended = True
                     break
                 event = parse_stream_line(line)
                 if event is None:
@@ -542,12 +639,14 @@ class LocalSbxSandboxProvider(SandboxProvider):
                     await asyncio.to_thread(close)
                 except ValueError:
                     pass  # a plain generator still mid-next(); nothing more to release
+            if not ended:
+                await self._kill_turn(sandbox.name, role)
         if not saw_result:
             raise SandboxProviderError(f"turn for {role} in {sandbox.name} ended without a result event")
 
     async def wake_role(self, sandbox: SandboxInfo, role: str) -> None:
         try:
-            await self._run(["exec", sandbox.name, "crew-notify", role])
+            await self._run(["exec", sandbox.name, "crew-notify", role], timeout=EXEC_TIMEOUT)
         except SandboxCommandError as exc:
             # A second poke for an assignment the seat was already notified about (a resumed or retried
             # grant) is harmless -- the reply is on its way -- not a failure that should end the session.
@@ -562,7 +661,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
                 raise SandboxProviderError(f"no sandbox row for id={sandbox.id}")
             if row.status != "stopped":
                 await self.release_team(sandbox)  # end the sandbox-side holder first
-                await self._run(["env", "stop", sandbox.name])  # *unverified subcommand name
+                await self._run(["env", "stop", sandbox.name], timeout=SANDBOX_TIMEOUT)  # *unverified subcommand name
                 row.status = "stopped"
             await session.commit()
             await session.refresh(row)
@@ -574,7 +673,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
             row = await session.scalar(select(Sandbox).where(Sandbox.id == sandbox.id))
             if row is None:
                 raise SandboxProviderError(f"no sandbox row for id={sandbox.id}")
-            await self._run(self._rm_argv(sandbox.name))
+            await self._run(self._rm_argv(sandbox.name), timeout=SANDBOX_TIMEOUT)
             row.status = "removed"
             row.closed_at = datetime.now(timezone.utc)
             await session.commit()
@@ -582,7 +681,7 @@ class LocalSbxSandboxProvider(SandboxProvider):
             return _sandbox_info(row)
 
     async def reconcile(self) -> list[SandboxDrift]:
-        result = await self._run(["ls", "--json"])  # *unverified: flag/shape not confirmed
+        result = await self._run(["ls", "--json"], timeout=SANDBOX_TIMEOUT)  # *unverified: flag/shape not confirmed
         live = _parse_sbx_ls(result.stdout)
 
         async with self._sessionmaker() as session:

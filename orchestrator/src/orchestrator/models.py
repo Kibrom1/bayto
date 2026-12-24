@@ -219,6 +219,9 @@ class Sandbox(Base):
     cpu: Mapped[int | None] = mapped_column(Integer)
     memory_mb: Mapped[int | None] = mapped_column(Integer)
     egress_policy: Mapped[dict | None] = mapped_column(JSONB)
+    # What the sandbox was built from ({workspace, seats: {role: hash}}, see sandbox/local.py team_fingerprint); null for
+    # one built before this was recorded. A session that needs a different team gets the sandbox rebuilt.
+    team: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

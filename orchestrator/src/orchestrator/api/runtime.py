@@ -27,6 +27,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -58,6 +59,26 @@ log = logging.getLogger(__name__)
 session_failures: dict[uuid.UUID, str] = {}
 # What a starting session is doing right now, so a slow start is visible instead of silent.
 session_stages: dict[uuid.UUID, str] = {}
+_stage_started: dict[uuid.UUID, float] = {}  # time.monotonic() at which the current stage began
+
+
+def set_stage(session_id: uuid.UUID, stage: str) -> None:
+    session_stages[session_id] = stage
+    _stage_started[session_id] = time.monotonic()
+    log.info("session %s: %s", session_id, stage)
+
+
+def clear_stage(session_id: uuid.UUID) -> str | None:
+    """Forget the start-up stage; returns what it was."""
+    _stage_started.pop(session_id, None)
+    return session_stages.pop(session_id, None)
+
+
+def stage_seconds(session_id: uuid.UUID) -> int | None:
+    """How long the current start-up stage has been running (a duration, so the browser's clock does not matter)."""
+    started = _stage_started.get(session_id)
+    return None if started is None else int(time.monotonic() - started)
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -216,8 +237,7 @@ async def launch_runner(
         mode_config = resolve_mode(mode_row.name)  # re-validated here; the eager POST /sessions
                                                     # check doesn't guarantee the file is unchanged
 
-        session_stages[session_id] = "creating the sandbox (sbx env create)"
-        log.info("session %s: %s", session_id, session_stages[session_id])
+        set_stage(session_id, "creating the sandbox (sbx env create)")
         session_dir = (root or factory_root()) / str(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         repo_path = None
@@ -225,24 +245,25 @@ async def launch_runner(
         if mode_config.floor_policy == "pipeline" and workspace and workspace.get("repo_path"):
             # Build mode: put the repository on the session's branch before the sandbox mounts it.
             repo_path = workspace["repo_path"]
-            session_stages[session_id] = "creating the build branch"
+            set_stage(session_id, "creating the build branch")
             await asyncio.to_thread(prepare_branch, repo_path, workspace.get("base_branch") or "main",
                                     build_branch_name(session_id))
             # Baseline of git's own config and hooks, kept outside the repo; a resume keeps the first one.
             guard_file = session_dir / "git-guard.json"
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
-            session_stages[session_id] = "creating the sandbox (sbx env create)"
+            set_stage(session_id, "creating the sandbox (sbx env create)")
         sandbox = await sandbox_provider.create(
             task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
-        session_stages[session_id] = "checking the claude login inside the sandbox"
+        set_stage(session_id, "checking the claude login inside the sandbox")
         await sandbox_provider.check_login(sandbox)
+        set_stage(session_id, "giving the session a clean team inbox")
+        await sandbox_provider.begin_session(sandbox, session_id)
         if should_start_team(mode_config, sandbox_provider):
-            session_stages[session_id] = "starting the agent team in the sandbox"
-            log.info("session %s: %s", session_id, session_stages[session_id])
+            set_stage(session_id, "starting the agent team in the sandbox")
             await sandbox_provider.start_team(sandbox)
         else:
             log.info("session %s: Build runs fresh streamed turns, so the long-lived seats are not started", session_id)
-        session_stages.pop(session_id, None)
+        clear_stage(session_id)
 
         transport = FileTransport(session_dir)
         pubsub = PubSub()
@@ -310,7 +331,7 @@ async def launch_runner(
                                                         mirror_task=mirror_task, runner_task=runner_task)
     except Exception as exc:
         log.exception("session %s failed to start", session_id)
-        stage = session_stages.pop(session_id, "setup")
+        stage = clear_stage(session_id) or "setup"
         session_failures[session_id] = scrub_failure(f"while {stage}: {type(exc).__name__}: {exc}")[:600]
         async with sessionmaker() as db:
             row = await db.get(Session, session_id)

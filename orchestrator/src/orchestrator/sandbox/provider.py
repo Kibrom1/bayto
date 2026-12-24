@@ -128,6 +128,11 @@ class SandboxProvider(abc.ABC):
         different one: with the sandbox's expired, every seat sat out two 60 s acknowledgement waits (about 6 minutes
         for three seats) before the first turn failed. Not abstract: the default checks nothing."""
 
+    async def begin_session(self, sandbox: SandboxInfo, session_id: uuid.UUID) -> None:
+        """Give `session_id` a clean team: set aside the inbox, state and long-lived seats an EARLIER session of the
+        task left in the shared sandbox, so seats do not report old work as current. Called on every launch; a relaunch
+        of the same session (Resume, orchestrator restart) must change nothing. Not abstract: the default does nothing."""
+
     @abc.abstractmethod
     async def start_team(self, sandbox: SandboxInfo) -> None:
         """Start one session per roles/team.tsv participant inside the sandbox, and return once the team is up.

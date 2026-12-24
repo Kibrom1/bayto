@@ -41,6 +41,7 @@ answers `503 not_configured` naming the missing variable (and the server logs a 
 | `BAYTO_SBX_CREATE_TIMEOUT` | `900` | Seconds to wait for `sbx env create` |
 | `BAYTO_PROVISION` | `1` | `0` falls back to a bare `sbx env create` (no team tools; debugging only) |
 | `BAYTO_STREAMING_TURNS` | off | `1` streams turn deltas to the room as they are produced |
+| `BAYTO_TURN_TIMEOUT_SECONDS` | `3600` | Longest one streamed turn may run before it is stopped and the session pauses; `0` for no limit |
 | `BAYTO_TRACE_CONSOLE` | off | `1` prints OpenTelemetry spans to the console |
 
 Example for a local run on your Claude subscription:

@@ -53,6 +53,7 @@ const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) =
 // Raw sandbox output is for the Details toggle; the banner says what happened in one plain line.
 export function friendlyFailure(reason?: string | null): string {
   if (!reason) return 'It stopped before it could start.'
+  if (/claude login inside the sandbox does not work/i.test(reason)) return "The agents' Claude login inside the sandbox doesn't work. Details has the command to sign in again."
   if (/sbx env create|SandboxProviderError/i.test(reason)) return "The sandbox for the agents couldn't be created."
   if (/budget|cost cap/i.test(reason)) return 'It reached its budget.'
   if (/api[ _-]?key|unauthori[sz]ed|\b401\b|authentication/i.test(reason)) return 'The model provider rejected the API key.'
@@ -67,6 +68,13 @@ export function endedBanner(reason?: string | null): { text: string; tone: '' | 
   const key = reason ? reasonKey(reason) : ''
   if (key === 'build_complete') return { text: 'The build finished: tests passed and the reviewer approved.', tone: 'ok' }
   return { text: `Session ended because ${why}.`, tone: key === 'budget_exceeded' ? 'warn' : '' }
+}
+
+// How long the current start-up step has been running, once that is worth saying.
+export function stageElapsed(seconds?: number | null): string {
+  if (seconds == null || seconds < 10) return ''
+  const m = Math.floor(seconds / 60)
+  return ` (${m ? `${m} min ` : ''}${seconds % 60} s so far)`
 }
 
 const PAUSED = ['needs_human', 'paused']
@@ -427,7 +435,7 @@ export function BaytoRoom() {
       )}
       {session.status === 'starting' && (
         <div className="notice" role="status">
-          Starting: {session.stage ?? 'waiting to launch'}. Creating a sandbox can take a few minutes.
+          Starting: {session.stage ?? 'waiting to launch'}{stageElapsed(session.stage_seconds)}. Creating a sandbox can take a few minutes.
         </div>
       )}
       {notice && (
