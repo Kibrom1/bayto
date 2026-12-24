@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from orchestrator import auto_resume
+from orchestrator import auto_resume, spend
 from orchestrator.api.deps import get_write_up_seams
 from orchestrator.api.runtime import launch_runner
 from orchestrator.app import app
@@ -14,6 +14,7 @@ from orchestrator.floor import RoundRobinFloorPolicy, StopRulesConfig
 from orchestrator.models import Agent, Artifact, Message as MessageRow, Session, SessionAgent, Turn
 from orchestrator.modes_registry import DEFAULT_MODES_DIR
 from orchestrator.moderator import FakeSummarizer, FakeSynthesizer, SummaryResult, SynthesisResult
+from orchestrator.moderator.budget import session_usage
 from orchestrator.sandbox.turns import TurnResult
 
 from fakes import FakeSandboxProvider
@@ -371,3 +372,25 @@ async def test_a_message_to_an_ended_session_is_refused_not_lost(client, live_se
         assert (await client.post(f"/sessions/{sid}/interject", json={"body": "hello?"})).status_code == 409
     finally:
         app.state.session_runtimes.pop(sid)
+
+
+class _PaidSummarizer:
+    async def summarize(self, session_id, previous, new_turns):
+        spend.add(100, 10, 0.30)
+        return SummaryResult(summary="so far", has_new_argument=True)
+
+
+async def test_the_moderators_own_calls_count_towards_the_dollar_cap(tmp_path, live_sessionmaker):
+    """Seats here cost nothing, so only the summaries can reach the cap."""
+    session_id, _, runner, sandbox = await _runner(live_sessionmaker, tmp_path, summarizer=_PaidSummarizer())
+    async with live_sessionmaker() as db:
+        (await db.get(Session, session_id)).budget = {"max_cost": 0.70}
+        await db.commit()
+    for _ in range(8):
+        if (await runner.run_once()).stopped:
+            break
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, session_id)
+    assert (row.status, row.stop_reason) == ("finished", "budget_exceeded")
+    usage = await session_usage(live_sessionmaker, session_id)
+    assert usage.cost >= 0.60 and usage.tokens_in >= 200 and len(sandbox.turns) < 8

@@ -33,6 +33,7 @@ from anthropic import AsyncAnthropic
 from opentelemetry import trace
 from pydantic import BaseModel
 
+from .. import spend
 from ..floor import ConversationView
 from .turn_summary import TurnSummary
 
@@ -126,6 +127,7 @@ class AnthropicSynthesizer:
                 tool_choice={"type": "tool", "name": TOOL_NAME},
             )
             span.set_attribute("gen_ai.request.model", model)
+            spend.add_response(response)
             if getattr(response, "usage", None) is not None:
                 span.set_attribute("gen_ai.usage.input_tokens", response.usage.input_tokens)
                 span.set_attribute("gen_ai.usage.output_tokens", response.usage.output_tokens)

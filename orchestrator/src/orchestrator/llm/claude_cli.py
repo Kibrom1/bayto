@@ -19,6 +19,7 @@ import asyncio
 import json
 import os
 
+from .. import spend
 from ..child_env import child_env
 from ..limits import LimitHit, detect_limit, detect_limit_in_text
 import shutil
@@ -41,6 +42,7 @@ class ClaudeCliError(RuntimeError):
 class _Usage:
     input_tokens: int = 0
     output_tokens: int = 0
+    counted: bool = True  # this client adds each call to spend.py itself
 
 
 @dataclass
@@ -267,7 +269,10 @@ class ClaudeCliClient:
         u = env_json.get("usage") or {}
         tokens_in = int(u.get("input_tokens", 0)) + int(u.get("cache_read_input_tokens", 0)) \
             + int(u.get("cache_creation_input_tokens", 0))
-        return {"result": str(env_json.get("result", "")), "in": tokens_in, "out": int(u.get("output_tokens", 0))}
+        tokens_out = int(u.get("output_tokens", 0))
+        # A local model (extra_env) costs nothing, whatever the CLI estimates for it.
+        spend.add(tokens_in, tokens_out, 0.0 if extra_env else float(env_json.get("total_cost_usd") or 0))
+        return {"result": str(env_json.get("result", "")), "in": tokens_in, "out": tokens_out}
 
 
 _LOGIN_OK_UNTIL = 0.0

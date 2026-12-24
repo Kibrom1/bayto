@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ..models import Turn
+from ..models import Turn, UsageLedger
 
 
 class SessionUsage(BaseModel):
@@ -28,4 +28,10 @@ async def session_usage(sessionmaker: async_sessionmaker, session_id: uuid.UUID)
                    func.coalesce(func.sum(Turn.cost), 0))
             .where(Turn.session_id == session_id)
         )).one()
-        return SessionUsage(tokens_in=tokens_in, tokens_out=tokens_out, cost=float(cost))
+        # The moderator's own calls (summaries, scoring, the write-up) belong to no turn.
+        more_in, more_out, more_cost = (await session.execute(
+            select(func.coalesce(func.sum(UsageLedger.tokens_in), 0), func.coalesce(func.sum(UsageLedger.tokens_out), 0),
+                   func.coalesce(func.sum(UsageLedger.cost), 0))
+            .where(UsageLedger.session_id == session_id, UsageLedger.turn_id.is_(None))
+        )).one()
+        return SessionUsage(tokens_in=tokens_in + more_in, tokens_out=tokens_out + more_out, cost=float(cost) + float(more_cost))

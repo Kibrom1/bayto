@@ -2,9 +2,11 @@ import json
 import os
 import stat
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
+from orchestrator import spend
 from orchestrator.llm import ClaudeCliClient, ClaudeCliError, make_client
 from orchestrator.llm.backend import backend_name
 from orchestrator.llm.claude_cli import extract_json_object
@@ -222,3 +224,25 @@ async def test_moderator_fallback_is_off_by_default(tmp_path, monkeypatch):
     with pytest.raises(ClaudeCliError) as ei:
         await ClaudeCliClient(binary=binary).run(model="m", system="s", prompt="p")
     assert ei.value.limit is not None
+
+
+async def test_what_a_call_cost_is_collected_once_and_a_rejected_reply_counts_too(tmp_path):
+    """The moderator pays for the retry as well; outside collect() nothing is kept."""
+    bad, good, n = tmp_path / "bad.json", tmp_path / "good.json", tmp_path / "n"
+    bad.write_text(_envelope("not json", total_cost_usd=0.02))
+    good.write_text(_envelope('{"summary": "S", "has_new_argument": true}', total_cost_usd=0.03))
+    binary = _fake_claude(tmp_path, f"if [ -e {n} ]; then cat {good}; else touch {n}; cat {bad}; fi\n")
+    summarizer = AnthropicSummarizer(model="m", client=ClaudeCliClient(binary=binary))
+    with spend.collect() as spent:
+        await summarizer.summarize(uuid.uuid4(), None, [TurnSummary(round=1, speaker="PM", content="hello")])
+    assert (spent.tokens_in, spent.tokens_out) == (30, 14) and abs(spent.cost - 0.05) < 1e-9
+    await summarizer.summarize(uuid.uuid4(), None, [TurnSummary(round=1, speaker="PM", content="hello")])
+    assert spent.tokens_in == 30
+
+
+def test_a_direct_api_reply_adds_its_tokens():
+    usage = SimpleNamespace(input_tokens=10, output_tokens=3, cache_read_input_tokens=5, cache_creation_input_tokens=None)
+    with spend.collect() as spent:
+        spend.add_response(SimpleNamespace(usage=usage))
+        spend.add_response(SimpleNamespace())
+    assert (spent.tokens_in, spent.tokens_out, spent.cost) == (15, 3, 0.0)

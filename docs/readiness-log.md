@@ -36,6 +36,9 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | The moderator's own model calls (summaries, scoring, the write-up) were missing from the spend and from the dollar cap | high | every call goes to the session's ledger | `test_the_moderators_own_calls_count_towards_the_dollar_cap`, `test_what_a_call_cost_is_collected_once_and_a_rejected_reply_counts_too` | #260 |
+| 2026-12-24 | Room at desktop width: "Team & context" did nothing, the roster line ran out of its panel, "Jump to latest" covered the result | low | hidden, wrapped, hidden once ended | seen in a browser, desktop and phone width | #260 |
+| 2026-12-24 | The final write-up can say nobody looked at the files when an agent did: the writer sees the replies, not the tools used | low | open | none | open |
 | 2026-12-24 | After Bayto restarted, a paused session refused messages and attachments, though the room said they were saved for Resume | high | a paused session is written to directly, and the note shows in the transcript at once | `test_a_paused_session_takes_a_message_after_bayto_restarted` | #259 |
 | 2026-12-24 | A message to a session that had ended was accepted and then lost | medium | refused (409) | `test_a_message_to_an_ended_session_is_refused_not_lost` | #259 |
 | 2026-12-24 | Build-only agents could be added to a discussion, and anyone to a Build, where they never spoke | medium | refused, and not offered in the room | `test_a_build_agent_cannot_join_a_discussion`, `test_nobody_can_be_added_to_a_build` | #259 |
@@ -106,3 +109,4 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 - 2026-12-24, live with real agents: an agent added to a running debate spoke in its turn, and End while paused wrote one
   synthesis (`user_stop`) in 9 s.
 - 2026-12-24, live with real agents: paused a debate, restarted Bayto, sent a message, resumed; the next agent followed it.
+- 2026-12-24, live: a one-turn session cost $0.116 in turns and $0.029 in moderator calls; the room now shows $0.15.

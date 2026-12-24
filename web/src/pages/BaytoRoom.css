@@ -28,7 +28,7 @@
 .live-on .live-dot { background: var(--ok); }
 .live-on { color: var(--ink-2); }
 .room-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.rail-toggle { display: none; }
+.btn.rail-toggle { display: none; } /* two classes: .btn sets display too, and may come later */
 .export-menu { position: relative; }
 .menu { position: absolute; z-index: 20; top: calc(100% + 0.25rem); right: 0; min-width: 14rem; display: grid; padding: var(--space-1); background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
@@ -73,7 +73,7 @@
 .roster-item { display: flex; align-items: center; gap: var(--space-3); padding: 0.4rem 0; }
 .roster-item .avatar { width: 1.9rem; height: 1.9rem; font-size: 0.72rem; }
 .roster-name { font-weight: 600; font-size: 0.9rem; color: var(--ink); line-height: 1.2; }
-.roster-sub { font-size: 0.78rem; color: var(--ink-3); }
+.roster-sub { display: flex; flex-wrap: wrap; font-size: 0.78rem; color: var(--ink-3); }
 .speaking { margin-left: auto; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--saffron); animation: pulse 1.2s ease-in-out infinite; }
 
 @keyframes pulse { 50% { opacity: 0.25; } }
@@ -214,7 +214,7 @@
 @media (max-width: 640px) {
   .room-header { padding-left: var(--space-4); padding-right: var(--space-4); }
   .room-actions { width: 100%; }
-  .rail-toggle { display: inline-flex; }
+  .btn.rail-toggle { display: inline-flex; }
   .room-actions .btn, .composer .btn, .composer select, .composer textarea, .ended-bar .btn, .notice .btn, .menu-item, .jump { min-height: 44px; }
   .menu { left: 0; right: auto; }
   .synthesis { padding: 1.25rem 1rem; }
