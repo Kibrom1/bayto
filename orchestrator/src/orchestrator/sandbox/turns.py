@@ -10,7 +10,8 @@ Tool-activity events, long turns and several seats streaming at once were NOT co
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
 from ..limits import LimitHit, detect_limit
 
@@ -24,6 +25,15 @@ class TextDelta:
 class ToolUse:
     """A tool call started (name only; arguments are not streamed to the room)."""
     name: str
+    id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Commands:
+    """What is known about shell commands from one line: the command of a call, or how a call ended (`exit_codes`).
+    A call that was refused, cut off or left running in the background has no exit code and is not listed."""
+    started: dict[str, str] = field(default_factory=dict)
+    exit_codes: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +47,38 @@ class TurnResult:
     limit: LimitHit | None = None  # set when the CLI reported that the account is out of usage or credit
 
 
-TurnEvent = TextDelta | ToolUse | TurnResult
+TurnEvent = TextDelta | ToolUse | Commands | TurnResult
+_EXIT_CODE = re.compile(r"(?:Error: )?Exit code (\d+)\b")
+
+
+def _commands(obj: dict) -> Commands | None:
+    """Shell calls in an `assistant` message, and their results in a `user` message (the CLI's shape, captured live
+    2026-12-24: a failed command has `is_error` and starts with "Exit code N"; a passed one only `is_error: false`)."""
+    message = obj.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return None
+    found = Commands()
+    detail = obj.get("tool_use_result")
+    unfinished = isinstance(detail, dict) and (detail.get("interrupted") or detail.get("backgroundTaskId"))
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_use" and block.get("name") == "Bash":
+            args = block.get("input")
+            command = args.get("command") if isinstance(args, dict) else None
+            if isinstance(command, str) and block.get("id") and not args.get("run_in_background"):
+                found.started[block["id"]] = command
+        elif block.get("type") == "tool_result" and block.get("tool_use_id") and not unfinished:
+            text = block.get("content")
+            if isinstance(text, list):
+                text = "".join(str(b.get("text") or "") for b in text if isinstance(b, dict))
+            failed = _EXIT_CODE.match(str(text or ""))
+            if not block.get("is_error"):
+                found.exit_codes[block["tool_use_id"]] = 0
+            elif failed:
+                found.exit_codes[block["tool_use_id"]] = int(failed[1])
+    return found if found.started or found.exit_codes else None
 
 
 def parse_stream_line(line: str) -> TurnEvent | None:
@@ -62,8 +103,10 @@ def parse_stream_line(line: str) -> TurnEvent | None:
         elif ev.get("type") == "content_block_start":
             block = ev.get("content_block") or {}
             if block.get("type") == "tool_use":
-                return ToolUse(name=block.get("name", "?"))
+                return ToolUse(name=block.get("name", "?"), id=block.get("id"))
         return None
+    if kind in ("assistant", "user"):
+        return _commands(obj)
     if kind == "result":
         usage = obj.get("usage") or {}
         tokens_in = sum(int(usage.get(k) or 0) for k in

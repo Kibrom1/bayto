@@ -30,10 +30,31 @@ def parse_verdict(text: str | None) -> str | None:
     return matches[-1].lower().replace("_", "-") if matches else None
 
 
-def evidence_ok(text: str | None) -> bool:
-    """A passing report shows its work: at least one command (code fence, backticks or a `$ ` line) and at
-    least one exit code, all of them 0. A deterministic check, not a judgement; a miss costs one retry."""
-    text = text or ""
+def recorded_exit(tool_calls: object, test_command: str | None) -> int | None:
+    """How the task's test command really ended in this turn, from the calls Bayto recorded; None when it was not run
+    or not recorded. Only the exact command counts: a run of one test file says nothing about the rest."""
+    ended: dict[str, int] = {}
+    for call in tool_calls if isinstance(tool_calls, list) else []:
+        if isinstance(call, dict) and isinstance(call.get("command"), str) and isinstance(call.get("exit_code"), int):
+            ended[" ".join(call["command"].removesuffix("2>&1").split())] = call["exit_code"]  # the last run counts
+    whole = " ".join((test_command or "").split())
+    if not whole or whole in ended:
+        return ended.get(whole)
+    steps = [" ".join(s.split()) for s in whole.split("&&")]  # run one by one
+    if all(s in ended for s in steps):
+        return next((ended[s] for s in steps if ended[s]), 0)
+    return None
+
+
+def evidence_ok(text: str | None, tool_calls: object = None, test_command: str | None = None) -> bool:
+    """Did the tests pass? What Bayto recorded decides. Only when it recorded nothing does the report have to show it:
+    at least one command (code fence, backticks or a `$ ` line) and at least one exit code, all of them 0. The report
+    alone is a poor witness: an honest tester writes that its tool prints no exit code, and a Build that had passed
+    was paused for it. A deterministic check, not a judgement; a miss costs one retry."""
+    code = recorded_exit(tool_calls, test_command)
+    if code is not None:
+        return code == 0
+    text = (text or "").replace("*", "")
     codes = [int(c) for c in _EXIT_RE.findall(text)]
     return bool(codes) and all(c == 0 for c in codes) and bool(_COMMAND_RE.search(text))
 
@@ -60,11 +81,12 @@ class PipelineFloorPolicy:
                                    "without a VERDICT line")
 
         key = f"{view.last_speaker}.report.{view.last_verdict}"
-        if key in self._require_evidence and not view.last_evidence_ok:
-            if view.consecutive_same_speaker < MAX_MISSING_VERDICT_RETRIES:
+        if key in self._require_evidence and not view.last_evidence_ok and not view.failure_accepted:
+            if view.consecutive_same_speaker < MAX_MISSING_VERDICT_RETRIES or view.human_replied_since_last_turn:
                 return Grant(participant=view.last_speaker, reason="report-evidence")
-            return AskHuman(reason=f"{view.last_speaker} reported '{view.last_verdict}' twice without showing the "
-                                   "command it ran and an exit code of 0")
+            return AskHuman(reason=f"{view.last_speaker} reported '{view.last_verdict}' twice, but the test "
+                                   "command was not seen to end with an exit code of 0. Its last message says what it "
+                                   "ran. If a failing test may stay, say so here and press Resume")
         target = self._route.get(key)
         if target is None and view.human_replied_since_last_turn:
             # The speaker is stuck (for example 'blocked') and a person has answered: give the same role another

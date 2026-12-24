@@ -26,6 +26,13 @@ interface ChangeSetContent {
 }
 
 const FILE_STATUS: Record<string, string> = { A: 'added', M: 'changed', D: 'deleted', R: 'renamed' }
+// Issues name commands and files in backticks.
+const withCode = (text: string) => text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))
+/** Why a change set is not ready, in two or three words. A build can finish and still need a look. */
+function outcome(cs: ChangeSetContent): string {
+  if (cs.review?.verdict !== 'approve') return 'Not finished'
+  return cs.tests?.exit_code ? 'Tests did not pass' : 'Check before merging'
+}
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** What a Build session left on its branch: read from git and from the tester's and reviewer's own reports. */
@@ -56,7 +63,7 @@ export function ChangeSet({ artifacts, sessionId }: { artifacts: ArtifactOut[]; 
           <h2 className="cs-title">{ready ? 'Ready to review and merge' : 'Needs your attention'}</h2>
         </div>
         <div className="cs-head-side">
-          <span className={`chip ${ready ? 'ok' : 'warn'}`}>{ready ? 'Tests passed · reviewed' : 'Not finished'}</span>
+          <span className={`chip ${ready ? 'ok' : 'warn'}`}>{ready ? 'Tests passed · reviewed' : outcome(cs)}</span>
           {sessionId && <PullRequestPanel sessionId={sessionId} hasCommits={cs.commits.length > 0} opened={cs.pull_request?.url ?? null} />}
         </div>
       </header>
@@ -78,7 +85,7 @@ export function ChangeSet({ artifacts, sessionId }: { artifacts: ArtifactOut[]; 
 
       {cs.open_issues.length > 0 && (
         <ul className="cs-issues" aria-label="Open issues">
-          {cs.open_issues.map((i) => <li key={i}>{i}</li>)}
+          {cs.open_issues.map((i) => <li key={i}>{withCode(i)}</li>)}
         </ul>
       )}
 

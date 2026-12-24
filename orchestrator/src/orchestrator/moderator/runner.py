@@ -72,7 +72,7 @@ from ..providers import ProviderError, provider_for, split_model_id
 from ..providers.gateway import BUILD_FALLBACK_VAR, BUILD_FLAG, build_fallback_model, gateway_build_allowed, gateway_env, gateway_model_name
 from ..pubsub import PubSub
 from ..sandbox.provider import SandboxCommandError, SandboxInfo, SandboxProvider
-from ..sandbox.turns import TextDelta, ToolUse, TurnResult
+from ..sandbox.turns import Commands, TextDelta, ToolUse, TurnResult
 from ..floor import (
     AskHuman,
     ConversationView,
@@ -133,9 +133,9 @@ _STREAK_LOOKBACK = 50  # bounds the speaking-time-cap query; a real streak can't
 _RETRY_NOTES = {
     "report-verdict": "your last reply had no `VERDICT: <word>` line, so the pipeline could not continue. Reply again, "
                       "briefly, and end with the verdict line.",
-    "report-evidence": "your last reply reported a pass without showing its work. Show, for each command you ran: the "
-                       "command in backticks, its exit code (`exit code: 0`), and the last lines of its output. If you "
-                       "did not actually run it, run it now. If it exits non-zero, the verdict is fail.",
+    "report-evidence": "your last reply reported a pass, but no passing run of the task's test command was recorded. Run "
+                       "exactly that command now, as one call and in the foreground, and show it in backticks with its "
+                       "exit code (`exit code: 0`) and the last lines of its output. If it fails, the verdict is fail.",
 }
 
 
@@ -450,7 +450,14 @@ class ModeratorRunner:
                 agent = await session.get(Agent, last_turn.speaker_id)
                 last_speaker = agent.role if agent else None
             last_verdict = parse_verdict(last_turn.content) if (self._pipeline and last_turn is not None) else None
-            last_evidence_ok = bool(self._pipeline and last_turn is not None and evidence_ok(last_turn.content))
+            last_evidence_ok = failure_accepted = False
+            if self._pipeline and last_turn is not None:
+                workspace = await session.scalar(select(Task.workspace).join(SessionRow, SessionRow.task_id == Task.id)
+                                                 .where(SessionRow.id == self._session_id))
+                last_evidence_ok = evidence_ok(last_turn.content, last_turn.tool_calls_json,
+                                               (workspace or {}).get("test_command"))
+                if last_verdict == "pass" and not last_evidence_ok:
+                    failure_accepted = await self._failure_accepted(session, last_speaker)
             turns_by_role: dict[str, int] = {}
             consecutive_same_speaker = 0
             if self._pipeline:
@@ -500,8 +507,21 @@ class ModeratorRunner:
             turns_by_role=turns_by_role,
             consecutive_same_speaker=consecutive_same_speaker,
             last_evidence_ok=last_evidence_ok,
+            failure_accepted=failure_accepted,
             human_replied_since_last_turn=human_replied,
         )
+
+    async def _failure_accepted(self, session, speaker: str | None) -> bool:
+        """Did a person write a note between an earlier test report of this seat and its latest one?"""
+        replies = (await session.execute(
+            select(MessageRow.seq, MessageRow.body).where(MessageRow.session_id == self._session_id,
+                                                          MessageRow.from_ == speaker, MessageRow.kind != "assignment")
+            .order_by(MessageRow.seq))).all()
+        reported = next((seq for seq, body in replies if parse_verdict(body) in ("fail", "pass")), None)
+        return reported is not None and bool(await session.scalar(
+            select(func.count()).select_from(MessageRow).where(
+                MessageRow.session_id == self._session_id, MessageRow.from_ == "human",
+                MessageRow.kind == "note", MessageRow.seq > reported, MessageRow.seq < replies[-1][0])))
 
     async def _grants_this_window(self, session) -> dict[str, int]:
         """The speaking-time cap only ever needs the trailing streak of consecutive grants
@@ -1159,7 +1179,8 @@ class ModeratorRunner:
         sid = str(self._session_id)
         prompt = await self._build_context(view, split=getattr(self._sandbox_provider, "supports_reference", False))
         result: TurnResult | None = None
-        tools: list[dict[str, str]] = []  # kept with the turn, so the final write-up knows who looked at the files
+        tools: list[dict[str, Any]] = []  # kept with the turn, so the final write-up knows who looked at the files
+        calls: dict[str, dict[str, Any]] = {}  # the shell commands among them, by call id
         # The override is passed only for a gateway seat, so every other seat calls run_turn exactly as before.
         override = {"env": env, "model": model} if env or model else {}
         if self._reference:
@@ -1173,6 +1194,15 @@ class ModeratorRunner:
                     elif isinstance(event, ToolUse):
                         tools.append({"name": event.name})
                         self._pubsub.publish({"type": "turn_tool", "data": {"session_id": sid, "from": participant, "name": event.name}})
+                        if event.id:
+                            calls[event.id] = tools[-1]
+                    elif isinstance(event, Commands):
+                        for call, command in event.started.items():
+                            if call in calls:
+                                calls[call]["command"] = command[:500]
+                        for call, code in event.exit_codes.items():
+                            if "command" in calls.get(call, {}):
+                                calls[call]["exit_code"] = code
                     elif isinstance(event, TurnResult):
                         result = event
         except TimeoutError as exc:
@@ -1738,15 +1768,17 @@ class ModeratorRunner:
             task = await session.get(Task, row.task_id)
             if not (task and task.workspace):
                 return
-            turns = []
+            turns, tester_calls = [], None
             for t in turn_rows:
                 agent = await session.get(Agent, t.speaker_id)
                 turns.append((agent.role if agent else "", t.content or ""))
+                if turns[-1][0].endswith("tester"):
+                    tester_calls = t.tool_calls_json
             content = await asyncio.to_thread(
                 build_change_set, workspace=task.workspace, session_id=self._session_id,
                 stop_reason=_STOP_REASON_VALUES.get(reason, reason), turns=turns,
                 summary=(synthesis or {}).get("summary") if isinstance(synthesis, dict) else None,
-                guard_file=self._git_guard_file)
+                guard_file=self._git_guard_file, tester_calls=tester_calls)
             if content is not None:
                 await session.execute(delete(Artifact).where(Artifact.session_id == self._session_id,
                                                               Artifact.type == "change_set"))

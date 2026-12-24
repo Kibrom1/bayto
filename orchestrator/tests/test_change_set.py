@@ -101,6 +101,17 @@ def test_an_early_stop_needs_you_even_with_commits(repo):
     assert cs["tests"]["exit_code"] == 1 and cs["review"] is None
 
 
+def test_a_finished_build_without_a_seen_passing_run_is_not_called_ready(repo):
+    sid = uuid.uuid4()
+    commit_on(repo, build_branch_name(sid), "b.py", "1\n", "feat")
+    ws = {**_ws(repo), "test_command": "pytest -q"}
+    turns = [("build-developer", "ok"), ("build-tester", "It passed; the tool printed no exit code.\nVERDICT: pass")]
+    said, seen = (build_change_set(workspace=ws, session_id=sid, stop_reason="build_complete", turns=turns, tester_calls=calls)
+                  for calls in (None, [{"name": "Bash", "command": "pytest -q", "exit_code": 0}]))
+    assert said["status"] == "needs_you" and "Nothing shows that `pytest -q` passed" in said["open_issues"][0]
+    assert seen["status"] == "ready_to_merge" and (seen["tests"]["command"], seen["tests"]["exit_code"]) == ("pytest -q", 0)
+
+
 def test_no_branch_means_no_change_set(repo):
     assert build_change_set(workspace=_ws(repo), session_id=uuid.uuid4(), stop_reason="build_complete", turns=TURNS) is None
 
@@ -163,6 +174,8 @@ def test_edits_that_were_tested_but_never_committed_are_not_ready_to_merge(repo)
     commit_on(repo, build_branch_name(sid), "b.py", "b\n", "add b")
     git(repo, "switch", "-q", build_branch_name(sid))
     assert _build(repo, sid)["status"] == "ready_to_merge"
+    (repo / "__pycache__").mkdir(); (repo / "__pycache__" / "b.pyc").write_text("x")  # left by the test run itself
+    assert _build(repo, sid)["open_issues"] == []
     (repo / "new.py").write_text("n\n")  # may be a forgotten `git add`, may be a cache file: said, not blocking
     cs = _build(repo, sid)
     assert cs["status"] == "ready_to_merge" and "new.py" in " ".join(cs["open_issues"])

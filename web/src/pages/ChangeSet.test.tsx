@@ -48,6 +48,14 @@ describe('ChangeSet', () => {
     expect(screen.getByText('The reviewer did not report.')).toBeInTheDocument()
   })
 
+  it('says that the tests did not pass when a build finished with an accepted failure', () => {
+    render(<ChangeSet artifacts={[art({ status: 'needs_you', tests: { command: 'pytest', exit_code: 1, tail: '1 failed' },
+      open_issues: ['The tests did not pass: `pytest` ended with exit code 1.'] })]} />)
+    expect(screen.getByText('Tests did not pass')).toBeInTheDocument()
+    expect(screen.queryByText('Not finished')).not.toBeInTheDocument()
+    expect(within(screen.getByLabelText('Open issues')).getByText('pytest').tagName).toBe('CODE')
+  })
+
   it('marks a failing test run as failed, not as passed', () => {
     render(<ChangeSet artifacts={[art({ tests: { command: 'pytest', exit_code: 1, tail: '1 failed' } })]} />)
     expect(screen.getByText('exit 1')).toHaveClass('bad')
@@ -64,7 +72,7 @@ describe('ChangeSet', () => {
 
 describe('stop reason', () => {
   it('explains a completed build', () => {
-    expect(stopReasonText('build_complete')).toMatch(/tests passed/)
+    expect(stopReasonText('build_complete')).toMatch(/reviewer approved/)
   })
 
   it('tells you the repository was left on the build branch, and how to get back', () => {

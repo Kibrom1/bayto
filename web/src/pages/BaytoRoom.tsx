@@ -48,7 +48,7 @@ const STOP_REASONS: Record<string, string> = {
   user_stop: 'it was stopped from the room',
   user_stop_no_runner: 'it was stopped from the room while nothing was running',
   budget_exceeded: 'another turn would not fit in its budget',
-  build_complete: 'the tests passed and the reviewer approved the change',
+  build_complete: 'the reviewer approved the change',
 }
 const reasonKey = (r: string) => r.trim().toLowerCase().replace(/[\s-]+/g, '_')
 export const stopReasonText = (r?: string | null) => (r ? STOP_REASONS[reasonKey(r)] ?? r.replace(/[-_]+/g, ' ') : null)
@@ -66,11 +66,16 @@ export function friendlyFailure(reason?: string | null): string {
 }
 
 // The sentence for the banner that says how a session ended. Only a limit that cut work short is a caution.
-export function endedBanner(reason?: string | null): { text: string; tone: '' | 'ok' | 'warn' } | null {
+export function endedBanner(reason?: string | null, change?: string): { text: string; tone: '' | 'ok' | 'warn' } | null {
   const why = stopReasonText(reason)
   if (!why) return null
   const key = reason ? reasonKey(reason) : ''
-  if (key === 'build_complete') return { text: 'The build finished: tests passed and the reviewer approved.', tone: 'ok' }
+  if (key === 'build_complete') {
+    // `change` is the change set's status: a build can finish with a failing test that the person accepted.
+    if (change === 'ready_to_merge') return { text: 'The build finished: tests passed and the reviewer approved.', tone: 'ok' }
+    if (change) return { text: 'The build finished and the reviewer approved, but something needs your attention before you merge.', tone: 'warn' }
+    return { text: 'The build finished and the reviewer approved.', tone: '' }
+  }
   return { text: `Session ended because ${why}.`, tone: key === 'budget_exceeded' ? 'warn' : '' }
 }
 
@@ -487,7 +492,7 @@ function Room({ sessionId }: { sessionId?: string }) {
         </div>
       )}
       {!session.archived_at && session.status !== 'failed' && FINISHED.includes(session.status) && (() => {
-        const ended = endedBanner(session.stop_reason)
+        const ended = endedBanner(session.stop_reason, artifacts.find((a) => a.type === 'change_set')?.content_json.status as string | undefined)
         return ended && (
           <div className={`notice${ended.tone ? ` ${ended.tone}` : ''}`} role="status">
             {ended.text}

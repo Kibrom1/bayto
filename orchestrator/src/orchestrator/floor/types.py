@@ -43,7 +43,10 @@ class ConversationView(BaseModel):
     last_verdict: str | None = None  # the last turn's "VERDICT: x" value, lowercased; None if it gave none
     turns_by_role: dict[str, int] = Field(default_factory=dict)
     consecutive_same_speaker: int = 0
-    last_evidence_ok: bool = False  # the last turn showed a command, and every exit code it showed was 0
+    last_evidence_ok: bool = False  # the test command ended with exit code 0 (see evidence_ok)
+    # A person wrote a note after an earlier test report of the last speaker, which now lets a failure pass. The build
+    # may go on to review, but its result says that the tests did not pass.
+    failure_accepted: bool = False
     # A person wrote a note after the last speaker's reply, so a stuck pipeline has an answer to act on.
     human_replied_since_last_turn: bool = False
 

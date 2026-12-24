@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..floor.pipeline import _COMMAND_RE, _EXIT_RE, parse_verdict
+from ..floor.pipeline import _EXIT_RE, evidence_ok, parse_verdict, recorded_exit
 from ..git_guard import check_and_restore, remembered_changes
 from ..workspace import build_branch_name, collect_branch_changes, uncommitted_on
 
@@ -52,11 +52,11 @@ def review_from_report(text: str) -> dict:
 
 
 def _some(paths: list[str], limit: int = 5) -> str:
-    return ", ".join(paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
+    return ", ".join(f"`{p}`" for p in paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
 
 
 def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: list[tuple[str, str]],
-                     summary: str | None = None, guard_file: Path | None = None) -> dict | None:
+                     summary: str | None = None, guard_file: Path | None = None, tester_calls: list | None = None) -> dict | None:
     """`turns` is [(role, content)] in order. Returns the artifact's content_json, or None when there is
     no branch to describe (the pipeline never got as far as creating one)."""
     branch = build_branch_name(session_id)
@@ -79,6 +79,19 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
         why = {"budget_exceeded": "its budget ran out", "user_stop": "it was stopped by hand"}.get(
             stop_reason, stop_reason.replace("_", " ").replace("-", " "))
         open_issues.append(f"The session ended early ({why}); review the branch before trusting it.")
+    tests = evidence_from_report(tester, workspace.get("test_command")) if tester is not None else None
+    recorded = recorded_exit(tester_calls, workspace.get("test_command"))
+    if recorded is not None:  # what really happened, over what the report says about it
+        tests = {"tail": "\n".join(_body(tester).splitlines()[-TAIL_LINES:]), **(tests or {}),
+                 "command": workspace["test_command"], "exit_code": recorded}
+    failing = bool(tests and tests["exit_code"])
+    if failing:
+        open_issues.append(f"The tests did not pass: `{tests['command']}` ended with exit code {tests['exit_code']}."
+                           + (" The tester let that pass after your reply; read its report before you merge." if complete else ""))
+    unproven = (not failing and complete and bool(workspace.get("test_command")) and tester is not None
+                and not evidence_ok(tester, tester_calls, workspace["test_command"]))
+    if unproven:
+        open_issues.append(f"Nothing shows that `{workspace['test_command']}` passed. Run it yourself before you merge.")
     if not changes["commits"]:
         open_issues.append("No commits landed on the branch.")
     edited, new = uncommitted_on(workspace["repo_path"], branch)
@@ -96,13 +109,14 @@ def build_change_set(*, workspace: dict, session_id, stop_reason: str, turns: li
         "base_branch": workspace.get("base_branch", "main"),
         "switch_command": f"git switch {branch}",
         **changes,
-        "tests": evidence_from_report(tester, workspace.get("test_command")) if tester is not None else None,
+        "tests": tests,
         "test_command": workspace.get("test_command"),
         "allowed_commands": workspace.get("allowed_commands") or [],
         "review": review_from_report(reviewer) if reviewer is not None else None,
         "fix_cycles": max(developer_turns - 1, 0),
         "git_guard": {"changed": guard_changes, "restored": bool(guard_changes)},
-        "status": "ready_to_merge" if complete and changes["commits"] and not guard_changes and not edited else "needs_you",
+        "status": "ready_to_merge" if complete and changes["commits"] and not guard_changes and not edited and not failing
+        and not unproven else "needs_you",
         "open_issues": open_issues,
         "summary": summary,
     }
