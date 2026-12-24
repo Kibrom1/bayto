@@ -31,16 +31,11 @@ synthesis_prompt_hint: >
   name the strongest individual idea within that cluster. Don't discard a single-mention idea
   for low popularity if the idea itself is strong -- consolidate for repetition, not for
   popularity.
+# Whole rounds: every agent speaks once in each. There is no ranking phase, because the final write-up does that.
 phases:
-  - name: diverge
-    description: "Generate as many distinct ideas as possible. No criticism allowed."
+  - name: gather ideas
+    description: "Give as many different ideas as possible. Nobody judges them yet."
     max_rounds: 2
-    floor_policy: round-robin
-  - name: cluster
-    description: "Discuss how to group the generated ideas into logical clusters."
-    max_rounds: 2
-    floor_policy: raise-hand
-  - name: synthesize
-    description: "Final clustering and ranking."
+  - name: group ideas
+    description: "Group the ideas, and say which groups are strongest and why."
     max_rounds: 1
-    floor_policy: round-robin

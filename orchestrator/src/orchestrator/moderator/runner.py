@@ -124,6 +124,7 @@ _STOP_REASON_VALUES = {
     "converged": "converged",
     "build-complete": "build_complete",
     "external-status-change": "user_stop",
+    "budget-exceeded": "budget_exceeded",
 }
 
 _STREAK_LOOKBACK = 50  # bounds the speaking-time-cap query; a real streak can't exceed this in practice
@@ -254,9 +255,7 @@ class ModeratorRunner:
         self._attachment_report: list[dict] = []  # what the last prompt showed of each attachment (names and passage numbers)
         self._turn_limit: LimitHit | None = None  # set by _stream_turn when the CLI reported Claude is out of usage
         self._grant_notes = ""  # human notes this grant's prompt carries; set once per grant (see _human_notes_for)
-        # M2.12: phase machine state
-        self._current_phase_index = 0
-        self._turns_in_phase = 0
+        self._phase_index: int | None = None  # set from the stored rounds before every turn (_locate_phase)
 
     # ---------------------------------------------------------------- the loop
 
@@ -311,6 +310,7 @@ class ModeratorRunner:
                 await self._finish(view, "external-status-change")
                 return RunOnceResult(stopped=True, reason="external-status-change")
 
+            await self._locate_phase(view)
             pending_grant = await self._pending_grant()
             # A seat muted or removed since then does not get its turn back: a seat that could not run would otherwise
             # be asked again on every Resume, however often the person removed it.
@@ -326,14 +326,10 @@ class ModeratorRunner:
 
             stop_reason = await self._check_stop_conditions(view)
             if stop_reason is not None:
-                if stop_reason == "budget-exceeded":
-                    # Product-owner-confirmed: unlike every other stop trigger, budget-exceeded
-                    # does NOT run final synthesis. /stop's synthesize=true default is a user
-                    # opting in, in the moment, to spend a bit more for a wrap-up; budget-exceeded
-                    # is the cap itself firing -- if it always overshot by one synthesis call,
-                    # the cap wouldn't actually be a cap. The session still gets a minimal,
-                    # non-LLM terminal marker (stop_reason) so a bare transcript isn't
-                    # uninterpretable, without spending anything extra.
+                if stop_reason == "budget-exceeded" and not await self._write_up_fits():
+                    # Product-owner-confirmed (M2.10): a budget stop never spends past the cap, also not for the
+                    # write-up. _budget_exceeded keeps money back for it, so this is the exception: a turn that cost
+                    # far more than the ones before it.
                     await self._end_without_synthesis("budget_exceeded")
                 else:
                     await self._finish(view, stop_reason)
@@ -548,7 +544,7 @@ class ModeratorRunner:
             row = await session.get(SessionRow, self._session_id)
 
             # M2.12: check if all phases are complete
-            if self._mode.phases and self._current_phase_index >= len(self._mode.phases):
+            if self._mode.phases and (self._phase_index or 0) >= len(self._mode.phases):
                 return "phases-complete"
 
             if self._stop_rules.max_rounds is not None and view.round >= self._stop_rules.max_rounds:
@@ -593,10 +589,29 @@ class ModeratorRunner:
             return True
         # Stop before the turn that would cross the cap, using the average cost of the turns so far, so the
         # cap is a limit and not "the point after which one more turn runs". The first turn is never skipped.
+        # The final write-up is part of the budget: without money kept back for it, people paid for a whole
+        # discussion and got no answer.
+        average = await self._average_turn_cost(usage.cost)
+        return average is not None and usage.cost + average + self._write_up_reserve(row, average) > max_cost
+
+    async def _average_turn_cost(self, spent: float) -> float | None:
+        """What a turn has cost so far, the moderator's calls around it included. None before the first turn."""
         async with self._sessionmaker() as db:
             turns = await db.scalar(select(func.count()).select_from(Turn)
                                     .where(Turn.session_id == self._session_id, Turn.cost.is_not(None)))
-        return bool(turns) and usage.cost + usage.cost / turns > max_cost
+        return spent / turns if turns else None
+
+    @staticmethod
+    def _write_up_reserve(row: SessionRow, average: float) -> float:
+        """Live, a write-up cost about a third of a turn. A writer picked for the session may be a dearer model."""
+        return average * (2 if row.synthesis_model else 1)
+
+    async def _write_up_fits(self) -> bool:
+        async with self._sessionmaker() as db:
+            row = await db.get(SessionRow, self._session_id)
+        usage = await session_usage(self._sessionmaker, self._session_id)
+        average = await self._average_turn_cost(usage.cost)
+        return average is not None and usage.cost + self._write_up_reserve(row, average) <= row.budget["max_cost"]
 
     # ---------------------------------------------------------------- hand-raise collection
 
@@ -1358,8 +1373,8 @@ class ModeratorRunner:
             lines.append("")
 
         # M2.12: include current phase in context
-        if self._mode.phases and self._current_phase_index < len(self._mode.phases):
-            phase = self._mode.phases[self._current_phase_index]
+        if self._mode.phases and (self._phase_index or 0) < len(self._mode.phases):
+            phase = self._mode.phases[self._phase_index or 0]
             lines.append(f"Current Phase: {phase['name']} - {phase.get('description', '')}")
             lines.append("")
 
@@ -1468,7 +1483,6 @@ class ModeratorRunner:
 
         await self._note_attachments(participant, turn.id, envelope_data)
         await self._warn_about_cost(cost)
-        await self._advance_phase()
 
     def _attachment_meta(self) -> dict:
         """What the seat read of the attachments, for the message meta the room shows. Empty with no attachments."""
@@ -1519,21 +1533,31 @@ class ModeratorRunner:
         except Exception:
             log.exception("session %s: cost warning failed; continuing", self._session_id)
 
-    async def _advance_phase(self) -> None:
-        """M2.12: update phase machine state. If all phases complete, the session ends."""
+    async def _locate_phase(self, view: ConversationView) -> None:
+        """Which phase the next turn belongs to, from the rounds on record, so a restart or a Resume carries on where it
+        was. A phase lasts whole rounds: it used to count turns, and with three agents the first phase ended before the
+        third had spoken. Past the last phase the index equals their number, which ends the session."""
         if not self._mode.phases:
             return
-
-        self._turns_in_phase += 1
-        current_phase = self._mode.phases[self._current_phase_index]
-        if self._turns_in_phase >= current_phase.get("max_rounds", 1):
-            self._current_phase_index += 1
-            self._turns_in_phase = 0
-            if self._current_phase_index < len(self._mode.phases):
-                log.info("session %s: transitioning to phase %s", self._session_id,
-                         self._mode.phases[self._current_phase_index]["name"])
-            else:
-                log.info("session %s: all phases complete", self._session_id)
+        done = view.round
+        if done and self._mode.floor_policy == "round-robin":
+            async with self._sessionmaker() as session:
+                spoke = set((await session.execute(
+                    select(Agent.role).join(Turn, Turn.speaker_id == Agent.id)
+                    .where(Turn.session_id == self._session_id, Turn.round == view.round))).scalars().all())
+            if any(seat not in spoke for seat in view.seat_order if seat not in view.muted):
+                done -= 1
+        index = 0
+        for phase in self._mode.phases:
+            done -= phase.get("max_rounds", 1)
+            if done < 0:
+                break
+            index += 1
+        before, self._phase_index = self._phase_index, index
+        if before is not None and before < index < len(self._mode.phases):
+            phase = self._mode.phases[index]
+            await self._conversation.send(sender=self._mode.moderator or "moderator", to=["*"], kind="note",
+                                          body=f"Next step: {phase['name']}. {phase.get('description', '')}".strip())
 
     def _round_for_grant(self, last_round: int, spoke_this_round: bool) -> int:
         """Round semantics differ by policy (the architect's instruction: let each
@@ -1681,6 +1705,11 @@ class ModeratorRunner:
         log.info("session %s ending without synthesis: %s", self._session_id, stop_reason)
         async with self._sessionmaker() as session:
             row = await session.get(SessionRow, self._session_id)
+            if self._pipeline and stop_reason == "budget_exceeded":
+                # The branch and its commits exist, and reading them costs nothing.
+                turns = (await session.execute(
+                    select(Turn).where(Turn.session_id == self._session_id).order_by(Turn.seq))).scalars().all()
+                await self._add_change_set(session, stop_reason, turns, {})
             row.status = STATUS_FINISHED
             row.stop_reason = stop_reason
             row.ended_at = datetime.now(timezone.utc)

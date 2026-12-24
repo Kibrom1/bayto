@@ -15,7 +15,7 @@ from acp import PermissionError_
 from acp.floor import HandRaise, Reason
 from acp.modes import ModeConfig
 from acp.transport import FileTransport
-from sqlalchemy import any_, select
+from sqlalchemy import any_, delete, select
 
 from orchestrator.conversation import OrchestratorConversation
 from orchestrator.floor import RaiseHandFloorPolicy, RoundRobinFloorPolicy, StopRulesConfig
@@ -1678,3 +1678,79 @@ async def test_a_lap_without_a_new_argument_ends_a_round_robin_discussion(tmp_pa
     assert limit(["d", "c", "b"]) == 2          # one short reply never ends it
     runner._mode = replace(mode, phases=[{"name": "diverge"}])
     assert limit(["d", "c"]) == 3               # phases have their own limits
+
+
+async def _add_turns(sessionmaker, session_id, turns):
+    """turns: (role, round, cost), in speaking order."""
+    async with sessionmaker() as session:
+        for seq, (role, round_, cost) in enumerate(turns, 1):
+            agent_id = (await session.execute(select(Agent.id).where(Agent.role == role))).scalar_one()
+            session.add(Turn(session_id=session_id, seq=seq, speaker_id=agent_id, round=round_, content="x", cost=cost))
+        await session.commit()
+
+
+async def test_a_phase_lasts_whole_rounds_and_survives_a_restart(tmp_path, live_sessionmaker):
+    """Live, a brainstorm with three agents stopped gathering ideas after two turns: the third never gave one."""
+    from dataclasses import replace
+    session_id = await _make_session(live_sessionmaker)
+    for i, role in enumerate(("a", "b", "c")):
+        await _seat(live_sessionmaker, session_id, role, i)
+    mode = replace(mk_mode_config(roles={"moderator": None, "*": None}),
+                   phases=[{"name": "gather", "max_rounds": 2}, {"name": "group", "max_rounds": 1}])
+    seen = []
+    laps = [(role, lap, None) for lap in (1, 2, 3) for role in ("a", "b", "c")]
+    for n in range(len(laps) + 1):
+        async with live_sessionmaker() as session:
+            await session.execute(delete(Turn).where(Turn.session_id == session_id))
+            await session.commit()
+        await _add_turns(live_sessionmaker, session_id, laps[:n])
+        # A new runner every time, as after a restart.
+        runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                               mode=mode, policy=RoundRobinFloorPolicy())
+        view = await runner._build_view()
+        await runner._locate_phase(view)
+        seen.append(runner._phase_index)
+    assert seen == [0] * 6 + [1] * 3 + [2]
+    assert await runner._check_stop_conditions(view) == "phases-complete"
+
+
+async def test_the_room_is_told_when_the_phase_changes(tmp_path, live_sessionmaker):
+    from dataclasses import replace
+    session_id = await _make_session(live_sessionmaker)
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    mode = replace(mk_mode_config(roles={"moderator": None, "human": None, "*": None}, moderator="moderator"),
+                   phases=[{"name": "gather", "max_rounds": 1}, {"name": "group ideas", "description": "Group them.", "max_rounds": 1}])
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mode, policy=RoundRobinFloorPolicy())
+    sent = []
+    async def send(**kw):
+        sent.append(kw["body"])
+    runner._conversation.send = send
+    await runner._locate_phase(await runner._build_view())
+    assert sent == []
+    await _add_turns(live_sessionmaker, session_id, [("a", 1, None)])
+    for _ in range(2):  # said once, not before every turn
+        await runner._locate_phase(await runner._build_view())
+    assert sent == ["Next step: group ideas. Group them."]
+
+
+async def test_a_discussion_that_runs_out_of_budget_still_gets_its_write_up_within_the_cap(tmp_path, live_sessionmaker):
+    session_id = await _make_session(live_sessionmaker, budget={"max_cost": 1.0})
+    await _seat(live_sessionmaker, session_id, "a", 0)
+    mode = mk_mode_config(roles={"moderator": None, "a": None})
+    runner, *_ = mk_runner(tmp_path=tmp_path, live_sessionmaker=live_sessionmaker, session_id=session_id,
+                           mode=mode, policy=RoundRobinFloorPolicy())
+    await _add_turns(live_sessionmaker, session_id, [("a", 1, 0.2), ("a", 2, 0.2), ("a", 3, 0.2)])
+    async with live_sessionmaker() as session:
+        row = await session.get(Session, session_id)
+        assert await runner._budget_exceeded(row) is False  # 0.6 spent, a turn and the write-up make 1.0
+        agent_id = (await session.execute(select(Agent.id).where(Agent.role == "a"))).scalar_one()
+        session.add(Turn(session_id=session_id, seq=4, speaker_id=agent_id, round=4, content="x", cost=0.2))
+        await session.commit()
+    runner._synthesizer = FakeSynthesizer(SynthesisResult(content_json={"decision": "d"}, source_turn_ids=[]))
+    result = await runner.run_once()
+    assert result.stopped and result.reason == "budget-exceeded"
+    async with live_sessionmaker() as session:
+        row = await session.get(Session, session_id)
+        types = (await session.execute(select(Artifact.type).where(Artifact.session_id == session_id))).scalars().all()
+    assert (row.status, row.stop_reason, types) == ("finished", "budget_exceeded", ["synthesis"])
