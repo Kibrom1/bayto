@@ -197,6 +197,24 @@ def should_start_team(sandbox_provider) -> bool:
     return not getattr(sandbox_provider, "supports_streaming", False)
 
 
+async def _seat_specs(sessionmaker: async_sessionmaker, session_id: uuid.UUID, workspace: dict | None) -> list[SeatSpec]:
+    """One spec per agent currently in the session."""
+    async with sessionmaker() as db:
+        rows = (await db.execute(
+            select(SessionAgent, Agent).join(Agent, Agent.id == SessionAgent.agent_id)
+            .where(SessionAgent.session_id == session_id, SessionAgent.removed_at.is_(None))
+            .order_by(SessionAgent.seat_order)
+        )).all()
+    seats = []
+    for sa, a in rows:
+        tools, deny = build_seat_tools(a.role or a.name, tuple(a.tools or ()), workspace)
+        seats.append(SeatSpec(
+            role=a.role or a.name, name=a.name,
+            brief="\n\n".join(x for x in (a.system_prompt, f"Stance: {a.stance}" if a.stance else "") if x),
+            model=sa.model or a.model, tools=tools, deny=deny))
+    return seats
+
+
 async def launch_runner(
     session_id: uuid.UUID,
     *,
@@ -222,19 +240,7 @@ async def launch_runner(
             task_id = session_row.task_id
             # Only the wrap-up is left (the person ended it): no agent speaks again, so no sandbox or branch is needed.
             winding_down = session_row.status in ("stopping", "cancelling")
-            rows = (await db.execute(
-                select(SessionAgent, Agent).join(Agent, Agent.id == SessionAgent.agent_id)
-                .where(SessionAgent.session_id == session_id, SessionAgent.removed_at.is_(None))
-                .order_by(SessionAgent.seat_order)
-            )).all()
             workspace = (await db.get(Task, task_id)).workspace
-            seats = []
-            for sa, a in rows:
-                tools, deny = build_seat_tools(a.role or a.name, tuple(a.tools or ()), workspace)
-                seats.append(SeatSpec(
-                    role=a.role or a.name, name=a.name,
-                    brief="\n\n".join(x for x in (a.system_prompt, f"Stance: {a.stance}" if a.stance else "") if x),
-                    model=sa.model or a.model, tools=tools, deny=deny))
 
         mode_config = resolve_mode(mode_row.name)  # re-validated here; the eager POST /sessions
                                                     # check doesn't guarantee the file is unchanged
@@ -259,23 +265,46 @@ async def launch_runner(
             set_stage(session_id, "creating the sandbox (sbx env create)")
         elif mode_config.floor_policy != "pipeline":
             repo_path = await asyncio.to_thread(discussion_repo, workspace)
+
+        async def session_seats() -> list[SeatSpec]:
+            seats = await _seat_specs(sessionmaker, session_id, workspace)
+            if mode_config.floor_policy == "pipeline":
+                return seats
             # Without streamed turns a seat can only answer through `crew`, so it keeps it there.
             quiet = MESSAGING_DENY if getattr(sandbox_provider, "supports_streaming", False) else ()
-            seats = [replace(s, tools=discussion_tools(s.tools), deny=tuple(dict.fromkeys((*s.deny, *quiet))))
-                     for s in seats]
-        sandbox = None
-        if not winding_down:
+            return [replace(s, tools=discussion_tools(s.tools), deny=tuple(dict.fromkeys((*s.deny, *quiet))))
+                    for s in seats]
+
+        async def team_sandbox(seats: list[SeatSpec], stage: Callable[[str], None]):
+            """The task's sandbox with these seats in it, rebuilt if it was made for others."""
             sandbox = await sandbox_provider.create(
                 task_id, name=f"sbx-{task_id}", seats=seats, **({"workspace": repo_path} if repo_path else {}))
-            set_stage(session_id, "checking the claude login inside the sandbox")
+            stage("checking the claude login inside the sandbox")
             await sandbox_provider.check_login(sandbox)
-            set_stage(session_id, "giving the session a clean team inbox")
+            stage("giving the session a clean team inbox")
             await sandbox_provider.begin_session(sandbox, session_id)
             if should_start_team(sandbox_provider):
-                set_stage(session_id, "starting the agent team in the sandbox")
+                stage("starting the agent team in the sandbox")
                 await sandbox_provider.start_team(sandbox)
             else:
                 log.info("session %s: turns are fresh streamed runs, so the long-lived seats are not started", session_id)
+            return sandbox
+
+        seats = await session_seats()
+        sandbox = None if winding_down else await team_sandbox(seats, lambda text: set_stage(session_id, text))
+        seated = {s.role for s in seats}
+
+        async def seat_sandbox(role: str):
+            """Called before a seat's turn. An agent added while the session runs has no seat in the sandbox yet, so it is
+            rebuilt with the current roster. Between turns nothing runs in it, and the repository is on the host."""
+            nonlocal sandbox, seated
+            if role not in seated:
+                current = await session_seats()
+                log.info("session %s: rebuilding the sandbox to seat %s", session_id, role)
+                sandbox = await team_sandbox(current, lambda _text: None)
+                seated = {s.role for s in current}
+            return sandbox
+
         clear_stage(session_id)
 
         transport = FileTransport(session_dir)
@@ -303,6 +332,7 @@ async def launch_runner(
             summarizer=summarizer, synthesizer=synthesizer, scorer=scorer,
             git_guard_file=guard_file,
             mirror_sync=mirror.poll_once,
+            seat_sandbox=seat_sandbox,
         )
 
         async with sessionmaker() as db:

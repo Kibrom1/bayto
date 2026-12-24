@@ -218,12 +218,14 @@ class ModeratorRunner:
         config: ModeratorConfig = ModeratorConfig(),
         git_guard_file: Path | None = None,  # Build mode: baseline of the repo's .git config and hooks (git_guard.py)
         mirror_sync: Callable[[], Awaitable[Any]] | None = None,  # brings the database up to date with the message log
+        seat_sandbox: Callable[[str], Awaitable[SandboxInfo]] | None = None,  # the sandbox, with this seat in it
     ) -> None:
         if mode.floor_policy == "raise-hand" and scorer is None:
             raise ValueError("raise-hand mode needs a HandRaiseScorer")
         self._session_id = session_id
         self._git_guard_file = git_guard_file
         self._mirror_sync = mirror_sync
+        self._seat_sandbox = seat_sandbox
         self._total_cost_warned = False
         self._sessionmaker = sessionmaker
         self._conversation = conversation
@@ -745,6 +747,14 @@ class ModeratorRunner:
                     if other:
                         span.set_attribute("outcome", "provider_error")
                         await self._escalate_to_human(view, other)
+                        return
+                if external is None and self._seat_sandbox is not None:
+                    try:
+                        self._sandbox = await self._seat_sandbox(participant)
+                    except Exception as exc:  # noqa: BLE001
+                        log.exception("session %s: no sandbox seat for %s", self._session_id, participant)
+                        span.set_attribute("outcome", "no_seat")
+                        await self._escalate_to_human(view, f"the sandbox could not be set up for {participant}: {str(exc)[:400]}")
                         return
                 if gateway is not None:
                     # A seat on a gateway model (Route A): still `claude -p` in the sandbox, pointed at the gateway for
