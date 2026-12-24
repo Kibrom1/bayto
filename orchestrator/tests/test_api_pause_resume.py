@@ -220,7 +220,10 @@ async def _out_of_budget(sessionmaker, *, costs=(0.2, 0.2), artifact=None, **fie
     return session_id
 
 
-async def test_extend_continues_the_same_session_with_a_higher_cap(client, live_sessionmaker):
+async def test_extend_continues_the_same_session_with_a_higher_cap(client, live_sessionmaker, monkeypatch):
+    async def still_starting(*_args, **_kw):  # the real one fails here (no such mode file), and a failed start may be retried
+        pass
+    monkeypatch.setattr("orchestrator.api.sessions.launch_runner", still_starting)
     session_id = await _out_of_budget(live_sessionmaker)
     resp = await client.post(f"/sessions/{session_id}/extend", json={"dollars": 2})
     assert resp.status_code == 202 and resp.json()["session"] == {"id": str(session_id), "status": "starting"}
