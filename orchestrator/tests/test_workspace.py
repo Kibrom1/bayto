@@ -155,6 +155,13 @@ def test_prepare_branch_refuses_a_dirty_tree_and_leaves_it_alone(repo):
     assert _head(repo) == "main" and (repo / "a.txt").read_text() == "edited"
 
 
+def test_resuming_on_the_build_branch_keeps_the_teams_unfinished_edits(repo):
+    prepare_branch(str(repo), "main", "bayto/build-abcd1234")
+    (repo / "a.txt").write_text("half done")  # paused in the middle of the developer's turn
+    assert prepare_branch(str(repo), "main", "bayto/build-abcd1234") is False
+    assert _head(repo) == "bayto/build-abcd1234" and (repo / "a.txt").read_text() == "half done"
+
+
 def test_prepare_branch_refuses_a_missing_base_and_a_bad_name(repo):
     with pytest.raises(WorkspaceError, match="no local branch"):
         prepare_branch(str(repo), "nope", "bayto/build-abcd1234")

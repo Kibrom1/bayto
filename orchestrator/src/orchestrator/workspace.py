@@ -34,7 +34,7 @@ class WorkspaceReport:
 
 
 def _git(repo: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=GIT_TIMEOUT, env=child_env())
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT, env=child_env())
 
 
 def preflight_workspace(repo_path: str, base_branch: str) -> WorkspaceReport:
@@ -90,7 +90,7 @@ def collect_branch_changes(repo_path: str, base_branch: str, branch: str, *, max
             return None
         log = _git(repo_path, "log", f"{base_branch}..{branch}", f"--max-count={max_commits}", "--format=%H%x1f%s")
         stat = _git(repo_path, "diff", "--shortstat", f"{base_branch}...{branch}")
-        names = _git(repo_path, "diff", "--name-status", f"{base_branch}...{branch}")
+        names = _git(repo_path, "diff", "--name-status", "-z", f"{base_branch}...{branch}")
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
     if log.returncode != 0:
@@ -99,10 +99,29 @@ def collect_branch_changes(repo_path: str, base_branch: str, branch: str, *, max
                for sha, _, subject in (ln.partition("\x1f") for ln in log.stdout.splitlines())]
     nums = {k: int(m.group(1)) if (m := re.search(rf"(\d+) {k}", stat.stdout)) else 0
             for k in ("file", "insertion", "deletion")}
-    files = [{"status": ln[0], "path": ln[1:].strip()} for ln in names.stdout.splitlines() if ln.strip()][:200]
+    files, fields = [], iter(names.stdout.split("\0"))
+    for status in fields:  # -z: "M", path; a rename or copy is "R100", old path, new path
+        if not status:
+            break
+        path = next(fields, "")
+        files.append({"status": status[0], "path": next(fields, path) if status[0] in "RC" else path})
+    files = files[:200]
     return {"commits": commits, "files": files, "files_changed": nums["file"],
             "insertions": nums["insertion"], "deletions": nums["deletion"],
             "diff_stat": stat.stdout.strip()}
+
+
+def uncommitted_on(repo_path: str, branch: str) -> tuple[list[str], list[str]]:
+    """(changed tracked files, new files) not committed in the working tree, while `branch` is the one checked out.
+    On any other branch the edits are not the team's, so nothing is reported."""
+    try:
+        if _git(repo_path, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() != branch:
+            return [], []
+        out = _git(repo_path, "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all")
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return [], []
+    items = [i for i in out.stdout.split("\0") if i] if out.returncode == 0 else []
+    return [i[3:] for i in items if i[:2] != "??"], [i[3:] for i in items if i[:2] == "??"]
 
 
 class WorkspaceError(RuntimeError):
@@ -132,6 +151,8 @@ def prepare_branch(repo_path: str, base_branch: str, branch: str) -> bool:
     rep = preflight_workspace(repo_path, base_branch)
     if not rep.ok:
         raise WorkspaceError(rep.problems[0]["detail"])
+    if rep.current_branch == branch:
+        return False  # already there: a resumed session, and any unfinished edits are the team's own
     if rep.dirty:
         shown = ", ".join(rep.dirty_files[:5])
         raise WorkspaceError(

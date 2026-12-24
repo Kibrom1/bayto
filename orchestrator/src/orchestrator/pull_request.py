@@ -102,7 +102,8 @@ def push_and_open(*, repo: str, branch: str, base: str, title: str, body: str, a
     sha = _run(["git", "rev-parse", "--verify", f"refs/heads/{branch}"], repo)
     if sha.returncode != 0:
         raise PullRequestError("no_branch", f"The branch {branch} no longer exists in the repository.")
-    push = _run(["git", "-c", "core.hooksPath=/dev/null", "push", "--set-upstream", "origin",
+    # No --set-upstream: it writes to .git/config, which the git guard would then hold against the agents on a retry.
+    push = _run(["git", "-c", "core.hooksPath=/dev/null", "push", "origin",
                  f"refs/heads/{branch}:refs/heads/{branch}"], repo)
     if push.returncode != 0:
         raise PullRequestError("push_failed", f"git could not push {branch}: {_tail(push)}")
@@ -116,6 +117,9 @@ def push_and_open(*, repo: str, branch: str, base: str, title: str, body: str, a
         pr = _run(args, repo)
     finally:
         os.unlink(body_file)
+    if pr.returncode != 0 and "already exists" in (pr.stderr or "") and (have := _URL.search(pr.stderr)):
+        # An earlier try was cut off after gh created it, or the person opened it by hand. The push updated it.
+        return Opened(url=have.group(0), head_sha=sha.stdout.strip(), remote_url=re.sub(r"//[^/@]*@", "//", remote))
     if pr.returncode != 0:
         raise PullRequestError("gh_failed", f"The branch was pushed, but gh could not open the pull request: {_tail(pr)}")
     found = _URL.search(pr.stdout or "")

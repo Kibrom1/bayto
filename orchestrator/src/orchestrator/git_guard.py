@@ -13,6 +13,13 @@ module works from the other end:
 2. before the orchestrator runs any git command on the host to describe the result, `check_and_restore`
    compares them with the baseline, puts the baseline back and returns what it had to undo.
 
+A resume runs host git commands too (it puts the repository back on the branch), so `restore_before_resume` does the
+same first and keeps a note of what it undid for the change set.
+
+Outside a run (`allow_own=True`: before a resume, before a pull request) the person may have changed the repository
+themselves, for example added the missing `origin` they were told about. Additions that cannot run anything or redirect
+an existing remote are left alone then; everything else is still undone and reported.
+
 Guarded: `.git/config`, `.git/config.worktree`, `.git/info/attributes` and every non-`.sample` file in
 `.git/hooks`. Anything else under `.git` is left alone.
 """
@@ -21,8 +28,13 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import stat
+import subprocess
+import tempfile
 from pathlib import Path
+
+from .child_env import child_env
 
 GUARDED_FILES = ("config", "config.worktree", "info/attributes")
 HOOKS_DIR = "hooks"
@@ -88,7 +100,72 @@ def _restore(path: Path, entry: dict | None) -> None:
         os.chmod(path, entry["mode"])
 
 
-def check_and_restore(repo_path: str, baseline_file: Path) -> list[str]:
+_OWN_KEYS = re.compile(r"(user\.(name|email)|branch\..+\.(remote|merge))$")
+_NEW_REMOTE_KEY = re.compile(r"(remote\..+)\.(url|fetch)$")
+
+
+def _config_entries(entry: dict | None) -> list[tuple[str, str]] | None:
+    """The settings in a saved config file, parsed by git from a copy (`--file` follows no includes). None = unreadable."""
+    if entry is None:
+        return []
+    if entry.get("kind") != "file":
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".gitconfig") as fh:
+        fh.write(base64.b64decode(entry["data"]))
+        fh.flush()
+        try:
+            out = subprocess.run(["git", "config", "--file", fh.name, "--list", "-z"], capture_output=True, text=True,
+                                 errors="replace", timeout=15, cwd=tempfile.gettempdir(), env=child_env())
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    if out.returncode != 0:
+        return None
+    return [(k, v) for k, _, v in (item.partition("\n") for item in out.stdout.split("\0") if item)]
+
+
+def _only_own_changes(before: dict | None, after: dict | None) -> bool:
+    """True when the config differs only by an identity, branch tracking, or a remote that did not exist before."""
+    old, new = _config_entries(before), _config_entries(after)
+    if old is None or new is None:
+        return False
+    old_remotes = {k.rsplit(".", 1)[0] for k, _ in old if k.startswith("remote.")}
+
+    def own(key: str, value: str) -> bool:
+        if _OWN_KEYS.match(key):
+            return True
+        m = _NEW_REMOTE_KEY.match(key)
+        return bool(m) and m.group(1) not in old_remotes and "::" not in value and not value.startswith("-")
+
+    left = list(old)
+    for item in new:
+        if item in left:
+            left.remove(item)
+        elif not own(*item):
+            return False
+    return all(_OWN_KEYS.match(k) for k, _ in left)
+
+
+def _notes_file(baseline_file: Path) -> Path:
+    return baseline_file.with_suffix(".undone.json")
+
+
+def restore_before_resume(repo_path: str, baseline_file: Path) -> list[str]:
+    """`check_and_restore` before a resumed session touches the repository; what it undid is kept for the change set."""
+    changes = check_and_restore(repo_path, baseline_file, allow_own=True)
+    if changes:
+        known = remembered_changes(baseline_file)
+        _notes_file(baseline_file).write_text(json.dumps(known + [c for c in changes if c not in known]))
+    return changes
+
+
+def remembered_changes(baseline_file: Path) -> list[str]:
+    try:
+        return list(json.loads(_notes_file(baseline_file).read_text()))
+    except (OSError, ValueError):
+        return []
+
+
+def check_and_restore(repo_path: str, baseline_file: Path, *, allow_own: bool = False) -> list[str]:
     """Undo any change to the guarded files and return one plain sentence per change ([] = untouched).
     No baseline, or a repository without a `.git` directory, means nothing to compare: returns []."""
     gd = _git_dir(repo_path)
@@ -102,6 +179,8 @@ def check_and_restore(repo_path: str, baseline_file: Path) -> list[str]:
     changes: list[str] = []
     for rel in GUARDED_FILES:
         if now["files"].get(rel) != base["files"].get(rel):
+            if allow_own and rel == "config" and _only_own_changes(base["files"].get(rel), now["files"].get(rel)):
+                continue
             changes.append(f".git/{rel} was changed")
             _restore(gd / rel, base["files"].get(rel))
     for name in sorted(set(base["hooks"]) | set(now["hooks"])):
