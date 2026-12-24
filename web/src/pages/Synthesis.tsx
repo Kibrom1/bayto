@@ -11,6 +11,19 @@ function fields(value: object): [string, unknown][] {
   return Object.entries(value).sort(([a], [b]) => rank(a) - rank(b))
 }
 
+const isPlain = (v: unknown) => v === null || typeof v !== 'object'
+
+/** A list entry such as {who, command, result}: one short line per field, where a heading each would fill a screen. */
+function Entry({ value }: { value: object }) {
+  return (
+    <dl className="syn-entry">
+      {fields(value).filter(([, v]) => v !== null && v !== '').map(([k, v]) => (
+        <div key={k}><dt>{label(k)}</dt><dd><Markdown text={String(v)} /></dd></div>
+      ))}
+    </dl>
+  )
+}
+
 // The synthesizer chooses the shape of content_json, so render whatever arrives.
 function Value({ value, depth = 0 }: { value: unknown; depth?: number }) {
   if (value === null || value === undefined || value === '') return null
@@ -21,7 +34,8 @@ function Value({ value, depth = 0 }: { value: unknown; depth?: number }) {
     return (
       <ul className="syn-list">
         {value.map((v, i) => (
-          <li key={i}>{typeof v === 'object' && v !== null ? <Value value={v} depth={depth + 1} /> : <Markdown text={String(v)} />}</li>
+          <li key={i}>{typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every(isPlain) ? <Entry value={v} />
+            : typeof v === 'object' && v !== null ? <Value value={v} depth={depth + 1} /> : <Markdown text={String(v)} />}</li>
         ))}
       </ul>
     )
@@ -63,6 +77,9 @@ export function Synthesis({ title, artifacts }: { title: string; artifacts: Arti
   const synthesis = artifacts.find((a) => a.type === 'synthesis')
   const minority = artifacts.find((a) => a.type === 'minority_report')
   if (!synthesis) return null
+  // Some write-ups repeat the task's title as a field; it is the heading already.
+  const { title: repeated, ...rest } = synthesis.content_json as Record<string, unknown>
+  const content = typeof repeated === 'string' && repeated.trim() === title.trim() ? rest : synthesis.content_json
 
   return (
     <article className="synthesis" aria-label="Final synthesis">
@@ -72,7 +89,7 @@ export function Synthesis({ title, artifacts }: { title: string; artifacts: Arti
           <h2 className="syn-title">{title}</h2>
         </div>
       </header>
-      <Value value={synthesis.content_json} />
+      <Value value={content} />
       {synthesis.source_turn_ids.length > 0 && (
         <p className="syn-source">Based on {synthesis.source_turn_ids.length} turns in the transcript below.</p>
       )}

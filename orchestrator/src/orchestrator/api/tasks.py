@@ -161,6 +161,41 @@ async def create_task(
         return TaskCreateResponse(task=TaskOut.model_validate(row, from_attributes=True))
 
 
+class TaskEditRequest(BaseModel):
+    title: text(TITLE_MAX)
+    brief: text(BRIEF_MAX)
+    output_type: text(OUTPUT_TYPE_MAX)
+    success_criteria: text(CRITERIA_MAX) | None = None
+
+
+@router.put("/tasks/{task_id}", response_model=TaskCreateResponse)
+async def edit_task(
+    task_id: uuid.UUID, req: TaskEditRequest,
+    sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker),
+) -> TaskCreateResponse:
+    """Change what the task asks. Refused while a session runs: every turn reads the task afresh, so the question would
+    change in the middle of a discussion. A paused session gets the new wording when it is resumed."""
+    from .sessions import _BUSY_STATUSES
+    async with sessionmaker() as db:
+        # The same lock a session start takes, so an edit cannot slip in while one is starting.
+        row = await db.get(Task, task_id, with_for_update=True)
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error": {"code": "task_not_found", "detail": "task not found"}})
+        if await db.scalar(select(Session.id).where(Session.task_id == task_id,
+                                                    Session.status.in_(_BUSY_STATUSES)).limit(1)):
+            raise HTTPException(status_code=409, detail={"error": {"code": "task_busy",
+                                "detail": "a session of this task is running; pause or end it before editing the task"}})
+        changed = [f for f, v in req.model_dump().items() if getattr(row, f) != v]
+        for field in changed:
+            setattr(row, field, getattr(req, field))
+        if changed:
+            audit.emit(action="task.edited", summary=f"Edited task {row.title}", task_id=row.id,
+                               subject_type="task", subject_id=row.id, detail={"changed": changed})
+        await db.commit()
+        await db.refresh(row)
+        return TaskCreateResponse(task=TaskOut.model_validate(row, from_attributes=True))
+
+
 @router.put("/tasks/{task_id}/workspace", response_model=TaskCreateResponse)
 async def set_task_workspace(
     task_id: uuid.UUID, ws: WorkspaceIn,
@@ -360,6 +395,7 @@ class TaskListOut(BaseModel):
     title: str
     brief: str | None
     output_type: str
+    success_criteria: str | None = None
     # Derived from the last session's Session.status, not a Task column (Task has none) --
     # null if the task has no sessions yet.
     status: str | None
@@ -388,14 +424,15 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
             select(Artifact.id, Artifact.session_id).where(
                 Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s in last.values()]))
         )).all()}
-        counts = dict((await db.execute(
-            select(Session.task_id, func.count()).group_by(Session.task_id))).tuples().all())
+        counts = {task_id: n for task_id, n in (await db.execute(
+            select(Session.task_id, func.count()).group_by(Session.task_id))).all()}
         out = []
         for task in tasks:
             last_session = last.get(task.id)
             output_artifact_id = syntheses.get(last_session.id) if last_session is not None else None
             out.append(TaskListOut(
                 id=task.id, title=task.title, brief=task.brief, output_type=task.output_type,
+                success_criteria=task.success_criteria,
                 status=last_session.status if last_session is not None else None,
                 last_session_id=last_session.id if last_session is not None else None,
                 session_count=counts.get(task.id, 0),

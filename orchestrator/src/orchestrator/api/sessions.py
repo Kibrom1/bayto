@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sse_starlette.sse import EventSourceResponse
@@ -54,6 +54,9 @@ def _error(code: str, detail: str, field: str | None = None) -> dict:
 # ---------------------------------------------------------------- POST /sessions
 
 class BudgetIn(BaseModel):
+    # A misspelled field used to be dropped, and the session then ran with no spending cap at all.
+    model_config = ConfigDict(extra="forbid")
+
     # M2.10: reject budget: {tokens: -5} or {tokens: 0} at creation time -- a non-positive
     # cap is nonsensical (it would either be silently accepted and only surface as a
     # confusing immediate-trip inside the stop-check, or a 0 would be indistinguishable
@@ -89,6 +92,11 @@ class SessionCreateRequest(BaseModel):
         seats = [e.seat_order for e in self.roster if e.seat_order is not None]
         if len(set(seats)) != len(seats):
             raise ValueError("roster has two agents with the same seat_order")
+        # Seats nobody numbered follow the numbered ones, in the order they were listed (it decides who speaks when).
+        free = max(seats, default=-1) + 1
+        for entry in self.roster:
+            if entry.seat_order is None:
+                entry.seat_order, free = free, free + 1
         return self
 
 

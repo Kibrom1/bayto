@@ -257,3 +257,6 @@ Product owner's decision. Built-in agents, and new ones with no model picked, fo
 
 ## 2026-12-24: a Build seat may name its own repository in a git command
 A turn starts in the task's repository, but models often write `git -C /home/agent/work/app add ...`. That was refused, the developer reported "blocked", and an otherwise finished Build stopped for a person. Each git command a Build seat already has is now also allowed in that form, for that exact folder only. A general `git -C` rule would reach any folder and any subcommand, push included, so it stays refused. The prompt also says that commands already start in the repository.
+
+## 2026-12-24: a task can be edited, but not while a session runs
+Every turn builds its prompt from the task as stored, so an edit during a session would change the question in the middle of the discussion. `PUT /tasks/{id}` therefore answers 409 while a session is starting, running or ending. A paused session may be edited, and its agents see the new wording on resume. Finished write-ups are not touched. The edit takes the same row lock as a session start.

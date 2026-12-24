@@ -23,6 +23,13 @@ describe('Synthesis', () => {
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['T', 'Files changed', 'test_prices.py'])
   })
 
+  it('shows small list entries as short lines and does not repeat the title', () => {
+    const a = [{ ...arts[0], content_json: { title: 'T', tests_run: [{ who: 'tester', result: 'OK' }] } }]
+    render(<Synthesis title="T" artifacts={a} />)
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['T', 'Tests run'])
+    expect(screen.getAllByRole('term').map((t) => t.textContent)).toEqual(['Who', 'Result'])
+  })
+
   it('puts the answer first whatever order the fields arrive in', () => {
     const a = [{ ...arts[0], content_json: { reasons: ['r'], next_steps: 'n', decision: 'd' } }]
     render(<Synthesis title="T" artifacts={a} />)

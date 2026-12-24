@@ -313,10 +313,42 @@ describe('TaskBoard wording and row actions', () => {
       T({ id: '3', title: 'Ready one', status: 'created', last_session_id: 's3' }),
     ])
     const links = (title: string) => within(screen.getByText(title).closest('li')!).getAllByRole('link').map((l) => l.textContent)
-    expect(links('Paused one')).toContain('Resume')
+    expect(links('Paused one')).toEqual(['Open room', 'New session']) // resuming happens in the room
     expect(links('Failed one')).toEqual(['View session', 'Retry'])
     expect(links('Ready one')).toContain('Open room')
     expect(within(screen.getByText('Failed one').closest('li')!).getByRole('link', { name: 'Retry' })).toHaveAttribute('href', '/setup/2')
+  })
+
+  it('offers no second session while one is running', async () => {
+    await board([T({ id: '1', title: 'Running one', status: 'active', last_session_id: 's1' })])
+    expect(within(screen.getByText('Running one').closest('li')!).getAllByRole('link').map((l) => l.textContent)).toEqual(['Open room'])
+  })
+
+  it('edits a task from its menu and shows why when that is refused', async () => {
+    await board([T({ id: '1', title: 'Alpha', brief: 'Old brief', success_criteria: 'Short' })])
+    const calls: [string, RequestInit | undefined][] = []
+    let status = 409
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push([String(url), init])
+      if (init?.method === 'PUT') return new Response(JSON.stringify(status === 409 ? { detail: { error: { code: 'task_busy', detail: 'a session is running' } } } : { task: {} }), { status })
+      return new Response('[]')
+    }))
+    await userEvent.click(document.querySelector('.row-menu summary')!)
+    await userEvent.click(screen.getByRole('button', { hidden: true, name: 'Edit task' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit task' })
+    expect(document.querySelector('details.row-menu')).not.toHaveAttribute('open')
+    expect(within(dialog).queryByText(/changes code/i)).toBeNull()
+    expect(within(dialog).getByLabelText(/success criteria/i)).toHaveValue('Short')
+    await userEvent.clear(within(dialog).getByLabelText('Brief'))
+    await userEvent.type(within(dialog).getByLabelText('Brief'), 'New brief')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('a session is running')
+    status = 200
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit task' })).toBeNull())
+    const put = calls.filter(([, i]) => i?.method === 'PUT').at(-1)!
+    expect(put[0]).toBe('/tasks/1')
+    expect(JSON.parse(String(put[1]!.body))).toEqual({ title: 'Alpha', brief: 'New brief', output_type: expect.any(String), success_criteria: 'Short' })
   })
 
   it('renders More as a kebab with a per-row accessible name', async () => {

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { isApiDown } from '../api/errors'
 import { archiveSession, deleteSession } from '../api/sessions'
 import { ConfirmDialog, Modal } from '../components/Dialog'
-import { createTask, deleteTask, listTaskSessions, listTasks, type Task, type TaskCreateRequest, type TaskSession } from '../api/tasks'
+import { createTask, deleteTask, editTask, listTaskSessions, listTasks, type Task, type TaskCreateRequest, type TaskSession } from '../api/tasks'
 import { searchTranscripts, snippetParts, type SearchHit } from '../api/search'
 import { NewTaskForm } from './NewTaskForm'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
@@ -65,10 +65,9 @@ const BRANCH_ICON = (
 )
 const isChangeReady = (t: Task) => !!t.output_artifact_id && !!t.workspace
 
-function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void, onHistory: (t: Task) => void) {
+function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void, onHistory: (t: Task) => void, onEdit: (t: Task) => void) {
   const status = task.status ?? ''
   const live = LIVE.includes(status)
-  const paused = status === 'needs_human'
   const done = ['finished', 'completed'].includes(status)
   const retry = status === 'failed' || status === 'orphaned'
   const history = !isArchived(task) && (task.session_count ?? 0) > 1
@@ -77,13 +76,16 @@ function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task
     <>
       {room && (
         <Link className={`btn ${retry ? 'ghost' : 'primary'}`} to={room}>
-          {paused ? 'Resume' : live ? 'Open room' : done ? 'View result' : retry ? 'View session' : 'Open room'}
+          {live ? 'Open room' : done ? 'View result' : retry ? 'View session' : 'Open room'}
         </Link>
       )}
       {isArchived(task) && <button type="button" className="btn ghost" onClick={() => onHistory(task)}>Past sessions</button>}
-      <Link className={`btn ${!room || retry ? 'primary' : 'ghost'}`} to={`/setup/${task.id}`}>
-        {!room ? (isArchived(task) ? 'New session' : 'Start session') : retry ? 'Retry' : 'New session'}
-      </Link>
+      {/* A task runs one session at a time, so a second one would only be refused at the end of its setup. */}
+      {!live && (
+        <Link className={`btn ${!room || retry ? 'primary' : 'ghost'}`} to={`/setup/${task.id}`}>
+          {!room ? (isArchived(task) ? 'New session' : 'Start session') : retry ? 'Retry' : 'New session'}
+        </Link>
+      )}
       {!live && (
         <details
           className="row-menu"
@@ -100,7 +102,9 @@ function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task
           <summary className="btn ghost sm kebab" aria-label={`More actions for ${task.title.trim() || 'untitled task'}`}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="8" cy="3" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="8" cy="13" r="1.5" /></svg>
           </summary>
-          <div className="row-menu-list" role="group" aria-label="Task actions">
+          <div className="row-menu-list" role="group" aria-label="Task actions"
+            onClick={(e) => { const d = e.currentTarget.closest('details')!; d.querySelector('summary')?.focus(); d.open = false }}>
+            <button type="button" onClick={() => onEdit(task)}>Edit task</button>
             {history && <button type="button" onClick={() => onHistory(task)}>Past sessions ({task.session_count})</button>}
             {task.last_session_id && <button type="button" onClick={() => onArchive(task)}>Archive session</button>}
             {task.last_session_id && <button type="button" className="danger" onClick={() => onDelete(task, false)}>Delete session</button>}
@@ -160,6 +164,7 @@ export function TaskBoard() {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [toDelete, setToDelete] = useState<{ task: Task; whole: boolean } | null>(null)
+  const [editing, setEditing] = useState<Task | null>(null)
   const [history, setHistory] = useState<Task | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -233,6 +238,20 @@ export function TaskBoard() {
       const task = await createTask(req)
       setTasks((prev) => (prev ? [task, ...prev] : [task]))
       setFormOpen(false)
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleEdit(task: Task, req: TaskCreateRequest) {
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      await editTask(task.id, { title: req.title, brief: req.brief, output_type: req.output_type, success_criteria: req.success_criteria })
+      setEditing(null)
+      refresh()
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -332,7 +351,7 @@ export function TaskBoard() {
                     ? <span className="chip change">{BRANCH_ICON}Change ready</span>
                     : <span className="chip accent">Synthesis ready</span>)}
                 </div>
-                <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }), setHistory)}</div>
+                <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }), setHistory, setEditing)}</div>
               </li>
             ))}
           </ul>
@@ -367,6 +386,11 @@ export function TaskBoard() {
           onCancel={() => setToDelete(null)}
           onConfirm={() => remove(toDelete.task, toDelete.whole)}
         />
+      )}
+
+      {editing && (
+        <NewTaskForm key={editing.id} task={editing} submitting={submitting} error={submitError}
+          onSubmit={(req) => handleEdit(editing, req)} onCancel={() => { setEditing(null); setSubmitError(null) }} />
       )}
 
       {formOpen && (
