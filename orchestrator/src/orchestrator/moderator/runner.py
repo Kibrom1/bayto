@@ -1128,7 +1128,11 @@ class ModeratorRunner:
         if task.success_criteria:
             lines.append(f"Success criteria: {task.success_criteria}")
         ws = task.workspace or {}
-        if ws:
+        if ws and not self._pipeline:
+            lines.append("The project is a git repository. If you have file tools, it is your working directory: read "
+                         "the files that matter before you make claims about them. This is a discussion, so nobody "
+                         "changes files or runs commands here.")
+        elif ws:
             lines.append(f"Workspace: git repository, base branch {ws.get('base_branch', 'main')}")
             if ws.get("test_command"):
                 lines.append(f"Test command: {ws['test_command']} (the developer and tester may run exactly this, nothing else)")

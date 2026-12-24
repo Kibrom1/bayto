@@ -224,3 +224,6 @@ A turn could hang for hours with the session `active`. Streamed turns now stop a
 
 ## 2026-12-23: deleting a task removes its sandbox
 The sandbox row blocked the delete. The sandbox is useless without its task, so it is removed with it, for at most 60 s. If that fails the task is still deleted, the failure is logged, and the next start reports the sandbox as an orphan. The Build repository on the host is only mounted, so it is not touched.
+
+## 2026-12-24: a discussion reads the task's own repository
+A discussion on a task with a workspace was given this project's repository, so seats reported the task's files as missing and Continue as Build inherited that. It now mounts the task's repository as it is: whatever branch is checked out, uncommitted changes included, no build branch. If the folder is gone the start fails and says so. The mount itself is writable, as for Build, so the limit is the seats' tools: in any mode but Build a seat loses Write, Edit and Bash, including a Build role seated in a discussion. The prompt tells discussion seats to read the files first and leaves out the test commands, which only Build seats can run. A task without a workspace still gets this project's repository, as before.

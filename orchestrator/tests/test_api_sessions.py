@@ -1408,3 +1408,45 @@ async def test_a_launch_hands_the_sandbox_to_the_session_before_the_team_starts(
     assert (await client.post(f"/sessions/{sid}/start")).status_code == 202
     await _wait_for_status(live_sessionmaker, sid, "active")
     assert order == [("begin", sid), ("team", None)]
+
+
+# ---- a discussion reads the task's own repository
+
+async def _discuss(client, sm, tmp_path, *, make_repo=True, tools=()):
+    provider = FakeSandboxProvider()
+    seats = []
+    original = provider.create
+
+    async def create(task_id, *, name, seats: list = seats, workspace=None):
+        provider.seats = seats
+        return await original(task_id, name=name, seats=seats, workspace=workspace)
+    provider.create = create
+    _wire_fakes(provider)
+    repo = tmp_path / "their-project"
+    if make_repo:
+        (repo / ".git").mkdir(parents=True)
+    task_id, mode_id, agent_ids = await _seed(sm)
+    async with sm() as db:
+        (await db.get(Task, task_id)).workspace = {"repo_path": str(repo), "base_branch": "main"}
+        (await db.get(Agent, agent_ids[0])).tools = list(tools)
+        await db.commit()
+    created = await client.post("/sessions", json={
+        "task_id": str(task_id), "mode_id": str(mode_id),
+        "roster": [{"agent_id": str(a), "seat_order": i} for i, a in enumerate(agent_ids)]})
+    sid = uuid.UUID(created.json()["session"]["id"])
+    assert (await client.post(f"/sessions/{sid}/start")).status_code == 202
+    return provider, repo, sid
+
+
+async def test_a_discussion_gets_the_tasks_repository_and_cannot_change_it(client, live_sessionmaker, tmp_path):
+    provider, repo, sid = await _discuss(client, live_sessionmaker, tmp_path,
+                                         tools=["Write", "Edit", "Bash", "Bash(git commit:*)", "WebSearch"])
+    await _wait_for_status(live_sessionmaker, sid, "active")
+    assert provider.workspaces == [str(repo)]
+    assert provider.seats[0].tools == ("WebSearch",)
+
+
+async def test_a_discussion_whose_repository_is_gone_says_so(client, live_sessionmaker, tmp_path):
+    provider, _, sid = await _discuss(client, live_sessionmaker, tmp_path, make_repo=False)
+    row = await _wait_for_status(live_sessionmaker, sid, "failed")
+    assert "is not there any more" in row.failure_reason and provider.workspaces == []

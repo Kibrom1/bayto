@@ -109,6 +109,17 @@ class WorkspaceError(RuntimeError):
     """The repository cannot host a Build session right now. The message is shown to the person."""
 
 
+def discussion_repo(workspace: dict | None) -> str | None:
+    """The task's repository for a discussion to read, as it is now: no branch is made and uncommitted changes are fine,
+    since nothing is written. None when the task has none. A folder that is gone is an error, not a reason to show the
+    seats some other repository."""
+    path = (workspace or {}).get("repo_path")
+    if path and not (Path(path) / ".git").exists():
+        raise WorkspaceError(f"The task's repository {path} is not there any more. Put it back, or change the "
+                             "repository in the task's workspace settings.")
+    return path or None
+
+
 def prepare_branch(repo_path: str, base_branch: str, branch: str) -> bool:
     """Put the repository on `branch`, ready for the sandbox to mount (B2). Returns True when the branch
     was created from `base_branch`, False when it already existed (a resumed session).
