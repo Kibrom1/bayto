@@ -276,3 +276,6 @@ This changes the 2026-09-30 decision (M2.10) that a budget stop never runs the f
 
 ## 2026-12-24: a follow-up question is its own session
 `POST /sessions/{id}/continue {"question"}` on a finished discussion makes a new session with the same mode, team and budget, and stores `session.follow_up = {question, session_id}`. A new session and not the old one reopened, because the stop rules (rounds, phases, repeated arguments) count from the start of a session, and the first answer stays as it was given. The earlier answer and the question are part of the task text, so the agents and the write-up both work on the question and not on the whole task again. Builds are excluded: their result is a branch, not an answer.
+
+## 2026-12-24: agents do not get the person's own Claude setup
+A sandbox is signed in with the person's Claude account, and Claude Code brings that account's plugins, skills and connectors along. The role's allow list already refused them, but their descriptions were sent on every turn. A turn now starts with `--strict-mcp-config --disable-slash-commands` and `--tools` set to the tools named in the role's own allow list. This also leaves out a repository's `.mcp.json` servers and skills, which no role was allowed to use. Not `--safe-mode`: that would drop the repository's `CLAUDE.md`, which agents should follow.

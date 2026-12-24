@@ -85,6 +85,11 @@ cd "$WORKSPACE_DIR/app"
 model="$(awk -v r="$role" '$1==r {print $4}' "$WORKSPACE_DIR/team.tsv")"
 args=(--model "$model")
 while IFS= read -r flag; do args+=("$flag"); done < "$FACTORY_DIR/tool-flags/$role"
+# Load only the tools the role's allow list names ("Bash(git diff:*)" -> Bash): the rest would be refused anyway, but
+# describing them, and the skills and connectors of the person's own account (mail, files), more than doubled every turn.
+tools="$(awk '/^--/ {on = ($0 == "--allowedTools"); next} on {sub(/\(.*/, ""); if (!seen[$0]++) printf "%s%s", (n++ ? "," : ""), $0}' "$FACTORY_DIR/tool-flags/$role")"
+[ -z "$tools" ] || args+=(--tools "$tools")
+args+=(--strict-mcp-config --disable-slash-commands)
 echo $$ > "$FACTORY_DIR/turn-$role.pid"  # exec keeps this PID, so TURN_KILL can end the turn from another exec
 exec claude -p "${args[@]}" --add-dir "$WORKSPACE_DIR" --append-system-prompt "$(cat "$WORKSPACE_DIR/roles/$role.md")" \
   --output-format stream-json --verbose --include-partial-messages
@@ -119,7 +124,7 @@ assert TURN_SCRIPT_OVERRIDE.count("read -r count") == 1 and "${2:-$(awk" in TURN
 LOGIN_PROBE = r'''export WORKSPACE_DIR="$HOME/work" PATH="$HOME/work/bin:$HOME/.local/bin:$PATH"
 cd "$WORKSPACE_DIR/app" 2>/dev/null || cd "$WORKSPACE_DIR"
 model="$(awk 'NF && $4 !~ /\// {print $4; exit}' "$WORKSPACE_DIR/team.tsv" 2>/dev/null)"
-exec claude -p ping --model "${model:-claude-haiku-5-5}" --max-turns 1 --tools "" --output-format json < /dev/null
+exec claude -p ping --model "${model:-claude-haiku-5-5}" --max-turns 1 --tools "" --strict-mcp-config --disable-slash-commands --output-format json < /dev/null
 '''
 LOGIN_OK_SECONDS = 120.0   # a passed probe is not repeated for a couple of minutes (same as the host's check)
 LOGIN_PROBE_TIMEOUT = 90.0
