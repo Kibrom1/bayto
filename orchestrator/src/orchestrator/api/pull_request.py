@@ -88,7 +88,7 @@ async def open_pull_request(session_id: uuid.UUID, req: OpenRequest,
                 raise HTTPException(409, detail=_error("still_running", "the session has not ended"))
             branch, base = cs["branch"], cs["base_branch"]
             guard = factory_root() / str(session_id) / "git-guard.json"
-            restored = await asyncio.to_thread(check_and_restore, ws["repo_path"], guard)
+            restored = await asyncio.to_thread(check_and_restore, ws["repo_path"], guard, allow_own=True)
             if restored:
                 audit.emit(action="pr.refused", session_id=session_id, task_id=sess.task_id,
                                    summary="Pull request refused: git settings in the repository had changed",

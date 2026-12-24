@@ -44,7 +44,7 @@ from ..floor import PipelineFloorPolicy, RaiseHandFloorPolicy, RoundRobinFloorPo
 from ..floor.scorer import HandRaiseScorer
 from ..mirror import MessageMirror
 from ..build_policy import MESSAGING_DENY, build_seat_tools, discussion_tools
-from ..git_guard import save_baseline
+from ..git_guard import restore_before_resume, save_baseline
 from ..workspace import build_branch_name, discussion_repo, prepare_branch
 from ..models import Agent, Mode, Session, SessionAgent, Task, TaskAttachment
 from ..moderator import ModeratorRunner, Summarizer, Synthesizer
@@ -257,10 +257,12 @@ async def launch_runner(
             # Build mode: put the repository on the session's branch before the sandbox mounts it.
             repo_path = workspace["repo_path"]
             set_stage(session_id, "creating the build branch")
+            # Baseline of git's own config and hooks, kept outside the repo; a resume keeps the first one, and puts it
+            # back before the host runs any git command there.
+            guard_file = session_dir / "git-guard.json"
+            await asyncio.to_thread(restore_before_resume, repo_path, guard_file)
             await asyncio.to_thread(prepare_branch, repo_path, workspace.get("base_branch") or "main",
                                     build_branch_name(session_id))
-            # Baseline of git's own config and hooks, kept outside the repo; a resume keeps the first one.
-            guard_file = session_dir / "git-guard.json"
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
             set_stage(session_id, "creating the sandbox (sbx env create)")
         elif mode_config.floor_policy != "pipeline":

@@ -242,3 +242,6 @@ Found by reading those paths; every case has a test that failed before.
 
 ## 2026-12-24: an agent added while a session runs gets its seat before its turn
 The room says an added agent joins from its next turn, but the sandbox only has the seats it was built with, so that turn failed and the session paused. The runner now asks for the seat before each turn (`seat_sandbox`), and an unknown one gets the sandbox rebuilt with the current roster. Between turns nothing runs in it and the repository is on the host, so nothing is lost; live it took about 20 s including the login check. If the rebuild fails, the session pauses with the reason.
+
+## 2026-12-24: the git guard tells a person's own changes from an agent's
+The guard put `.git/config` back whenever it differed, also when the person had just added the `origin` Bayto asked for, or Bayto's own push had set branch tracking. Before a resume and before a pull request it now keeps additions that can neither run something nor redirect an existing remote: identity, branch tracking, and the `url`/`fetch` of a remote that did not exist before. Everything else is undone and refused as before. The check at the end of a run stays strict, because then the agents could have made the change. A resume also runs the guard before its first git command on the host, and keeps what it undid for the change set.

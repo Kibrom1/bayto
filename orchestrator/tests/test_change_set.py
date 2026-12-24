@@ -134,3 +134,39 @@ def test_a_clean_guard_does_not_change_the_outcome(repo, tmp_path):
     cs = build_change_set(workspace=_ws(repo), session_id=sid, stop_reason="build_complete", turns=TURNS,
                           guard_file=guard)
     assert cs["status"] == "ready_to_merge" and cs["git_guard"] == {"changed": [], "restored": False}
+
+
+def test_renames_and_unusual_file_names_are_listed_as_they_are(repo):
+    git(repo, "switch", "-q", "-c", "bayto/r")
+    git(repo, "mv", "a.py", "renamed.py")
+    (repo / "r\u00e9sum\u00e9 \u65e5.md").write_text("x\n")
+    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "rename")
+    ch = collect_branch_changes(str(repo), "main", "bayto/r")
+    assert {(f["status"], f["path"]) for f in ch["files"]} == {("R", "renamed.py"), ("A", "r\u00e9sum\u00e9 \u65e5.md")}
+
+
+def test_a_commit_message_that_is_not_utf8_does_not_lose_the_change_set(repo):
+    git(repo, "switch", "-q", "-c", "bayto/l")
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-F", "-"], input=b"caf\xe9\n", check=True)
+    assert len(collect_branch_changes(str(repo), "main", "bayto/l")["commits"]) == 1
+
+
+def _build(repo, sid):
+    return build_change_set(workspace=_ws(repo), session_id=sid, stop_reason="build_complete",
+                            turns=[("build-developer", "done")])
+
+
+def test_edits_that_were_tested_but_never_committed_are_not_ready_to_merge(repo):
+    sid = uuid.uuid4()
+    commit_on(repo, build_branch_name(sid), "b.py", "b\n", "add b")
+    git(repo, "switch", "-q", build_branch_name(sid))
+    assert _build(repo, sid)["status"] == "ready_to_merge"
+    (repo / "new.py").write_text("n\n")  # may be a forgotten `git add`, may be a cache file: said, not blocking
+    cs = _build(repo, sid)
+    assert cs["status"] == "ready_to_merge" and "new.py" in " ".join(cs["open_issues"])
+    (repo / "b.py").write_text("changed\n")
+    cs = _build(repo, sid)
+    assert cs["status"] == "needs_you" and "b.py" in " ".join(cs["open_issues"])
+    git(repo, "stash", "-q", "-u"); git(repo, "switch", "-q", "main")
+    (repo / "a.py").write_text("the person's own edit\n")  # on another branch: not the team's work
+    assert _build(repo, sid)["open_issues"] == []

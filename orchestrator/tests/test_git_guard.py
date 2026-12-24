@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from orchestrator.git_guard import check_and_restore, save_baseline
+from orchestrator.git_guard import check_and_restore, remembered_changes, restore_before_resume, save_baseline
 
 
 @pytest.fixture
@@ -95,3 +95,12 @@ def test_no_baseline_or_no_git_dir_is_a_quiet_no_op(repo, tmp_path):
     plain.mkdir()
     assert save_baseline(str(plain), tmp_path / "x.json") is False
     assert check_and_restore(str(plain), tmp_path / "x.json") == []
+
+
+def test_tampering_found_on_resume_is_undone_and_still_reported_at_the_end(repo, tmp_path):
+    base = _baseline(repo, tmp_path)
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh\n")
+    assert restore_before_resume(str(repo), base) and not hook.exists()
+    assert restore_before_resume(str(repo), base) == []
+    assert any("post-checkout" in c for c in remembered_changes(base))
