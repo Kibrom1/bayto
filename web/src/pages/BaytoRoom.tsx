@@ -14,6 +14,7 @@ import {
   deleteSession,
   pauseSession,
   startSession,
+  startNewSession,
   continueSession,
   resumeSession,
   stopSession,
@@ -238,7 +239,7 @@ export function BaytoRoom() {
   async function continueWithSameTeam() {
     try {
       const made = await continueSession(sessionId!)
-      await startSession(made.session.id)
+      await startNewSession(made.session.id)
       navigate(`/room/${made.session.id}`)
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Could not continue the session', true)

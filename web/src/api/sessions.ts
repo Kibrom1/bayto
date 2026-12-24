@@ -135,6 +135,17 @@ export async function startSession(sessionId: string): Promise<{ session: { id: 
   return res.json()
 }
 
+/** Starts a session that was just created. If it cannot start (an expired login, say), it is removed again, so that
+ * trying once more does not leave an unused session behind each time. */
+export async function startNewSession(sessionId: string): Promise<void> {
+  try {
+    await startSession(sessionId)
+  } catch (err) {
+    await deleteSession(sessionId).catch(() => {})
+    throw err
+  }
+}
+
 export async function continueSession(sessionId: string): Promise<SessionCreateResponse> {
   const res = await fetch(`/sessions/${sessionId}/continue`, { method: 'POST' })
   if (!res.ok) {
