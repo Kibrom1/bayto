@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { isApiDown } from '../api/errors'
 import { archiveSession, deleteSession } from '../api/sessions'
-import { ConfirmDialog } from '../components/Dialog'
-import { createTask, deleteTask, listTasks, type Task, type TaskCreateRequest } from '../api/tasks'
+import { ConfirmDialog, Modal } from '../components/Dialog'
+import { createTask, deleteTask, listTaskSessions, listTasks, type Task, type TaskCreateRequest, type TaskSession } from '../api/tasks'
 import { searchTranscripts, snippetParts, type SearchHit } from '../api/search'
 import { NewTaskForm } from './NewTaskForm'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
@@ -15,19 +15,21 @@ const STATUS_LABEL: Record<string, string> = {
   active: 'In progress',
   needs_human: 'Paused',
   stopping: 'Finishing',
+  cancelling: 'Stopping',
   finished: 'Finished',
   completed: 'Finished',
   failed: 'Failed',
   orphaned: 'Interrupted',
 }
 
-function statusChip(status: string | null) {
+function statusChip(status: string | null, archived = false) {
+  if (archived) return <span className="chip"><span className="dot" />Archived</span>
   if (!status) return <span className="chip"><span className="dot" />Not started</span>
-  const tone = status === 'active' ? 'ok' : status === 'failed' ? 'bad' : status === 'orphaned' ? 'warn' : status === 'needs_human' || status === 'stopping' ? 'warn' : ''
+  const tone = status === 'active' ? 'ok' : status === 'failed' ? 'bad' : status === 'orphaned' ? 'warn' : status === 'needs_human' || status === 'stopping' || status === 'cancelling' ? 'warn' : ''
   return <span className={`chip ${tone}`}><span className="dot" />{STATUS_LABEL[status] ?? status}</span>
 }
 
-type Filter = 'all' | 'live' | 'paused' | 'finished' | 'failed' | 'interrupted' | 'ready'
+type Filter = 'all' | 'live' | 'paused' | 'finished' | 'failed' | 'interrupted' | 'ready' | 'archived'
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'live', label: 'Live' },
@@ -36,19 +38,23 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'failed', label: 'Failed' },
   { id: 'interrupted', label: 'Interrupted' },
   { id: 'ready', label: 'Not started' },
+  { id: 'archived', label: 'Archived' },
 ]
 const LIVE = ['active', 'starting', 'stopping', 'cancelling']
 const REFRESH_MS = 10_000
 const DONE = ['finished', 'completed']
+// It has run, but every session it had is archived.
+const isArchived = (t: Task) => !t.last_session_id && (t.session_count ?? 0) > 0
 
 function matches(task: Task, f: Filter): boolean {
   if (f === 'all') return true
+  if (f === 'archived') return isArchived(task)
   if (f === 'live') return LIVE.includes(task.status ?? '')
   if (f === 'paused') return task.status === 'needs_human'
   if (f === 'failed') return task.status === 'failed'
   if (f === 'interrupted') return task.status === 'orphaned'
   if (f === 'finished') return DONE.includes(task.status ?? '') || (!!task.output_artifact_id && !['failed', 'orphaned', 'needs_human', ...LIVE].includes(task.status ?? ''))
-  return !task.status || task.status === 'created'
+  return (!task.status && !isArchived(task)) || task.status === 'created'
 }
 
 const BRANCH_ICON = (
@@ -59,12 +65,13 @@ const BRANCH_ICON = (
 )
 const isChangeReady = (t: Task) => !!t.output_artifact_id && !!t.workspace
 
-function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void) {
+function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void, onHistory: (t: Task) => void) {
   const status = task.status ?? ''
   const live = LIVE.includes(status)
   const paused = status === 'needs_human'
   const done = ['finished', 'completed'].includes(status)
   const retry = status === 'failed' || status === 'orphaned'
+  const history = !isArchived(task) && (task.session_count ?? 0) > 1
   const room = task.last_session_id ? `/room/${task.last_session_id}` : null
   return (
     <>
@@ -73,8 +80,9 @@ function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task
           {paused ? 'Resume' : live ? 'Open room' : done ? 'View result' : retry ? 'View session' : 'Open room'}
         </Link>
       )}
+      {isArchived(task) && <button type="button" className="btn ghost" onClick={() => onHistory(task)}>Past sessions</button>}
       <Link className={`btn ${!room || retry ? 'primary' : 'ghost'}`} to={`/setup/${task.id}`}>
-        {!room ? 'Start session' : retry ? 'Retry' : 'New session'}
+        {!room ? (isArchived(task) ? 'New session' : 'Start session') : retry ? 'Retry' : 'New session'}
       </Link>
       {!live && (
         <details
@@ -93,7 +101,8 @@ function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><circle cx="8" cy="3" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="8" cy="13" r="1.5" /></svg>
           </summary>
           <div className="row-menu-list" role="group" aria-label="Task actions">
-            {task.last_session_id && <button type="button" onClick={() => onArchive(task)}>Archive</button>}
+            {history && <button type="button" onClick={() => onHistory(task)}>Past sessions ({task.session_count})</button>}
+            {task.last_session_id && <button type="button" onClick={() => onArchive(task)}>Archive session</button>}
             {task.last_session_id && <button type="button" className="danger" onClick={() => onDelete(task, false)}>Delete session</button>}
             <button type="button" className="danger" onClick={() => onDelete(task, true)}>Delete task</button>
           </div>
@@ -109,6 +118,39 @@ const SAMPLE_TASK: TaskCreateRequest = {
   output_type: 'decision',
 }
 
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never started')
+
+function PastSessions({ task, onClose }: { task: Task; onClose: () => void }) {
+  const [sessions, setSessions] = useState<TaskSession[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    listTaskSessions(task.id).then(setSessions).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+  }, [task.id])
+  return (
+    <Modal label="Past sessions" onClose={onClose}>
+      <div className="modal-body">
+        <h2>Past sessions</h2>
+        <p className="hint" style={{ margin: '0 0 var(--space-4)' }}>{task.title.trim() || '(untitled task)'}. To bring an archived session back to the list, open it and choose Unarchive.</p>
+        {error && <p role="alert" className="alert bad">Couldn't load the sessions: {error}</p>}
+        {!sessions && !error && <p>Loading…</p>}
+        {sessions && (
+          <ul className="past-sessions">
+            {sessions.map((s) => (
+              <li key={s.id}>
+                <Link to={`/room/${s.id}`}>{when(s.started_at)}</Link>
+                <span className="past-meta">{s.mode.replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}{s.has_result ? ', has a result' : ''}</span>
+                {statusChip(s.status)}
+                {s.archived_at && <span className="chip">Archived</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="modal-actions"><button type="button" className="btn" onClick={onClose}>Close</button></div>
+    </Modal>
+  )
+}
+
 export function TaskBoard() {
   useDocumentTitle('Tasks')
   const navigate = useNavigate()
@@ -118,6 +160,7 @@ export function TaskBoard() {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [toDelete, setToDelete] = useState<{ task: Task; whole: boolean } | null>(null)
+  const [history, setHistory] = useState<Task | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -252,7 +295,7 @@ export function TaskBoard() {
                 <button key={f.id} type="button" className="filter-pill" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>
               ))}
             </div>
-            <input type="search" className="input task-search" aria-label="Filter by title" placeholder="Filter by title" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" className="input task-search" aria-label="Filter by title or brief" placeholder="Filter by title or brief" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <form className="deep-search" role="search" onSubmit={runDeepSearch}>
             <input type="search" className="input" aria-label="Search past discussions" placeholder="Search what was said in past discussions"
@@ -278,7 +321,7 @@ export function TaskBoard() {
           <ul className="task-list">
             {visible.map((task) => (
               <li key={task.id} className="task-row">
-                <div className="task-status">{statusChip(task.status)}</div>
+                <div className="task-status">{statusChip(task.status, isArchived(task))}</div>
                 <div className="task-main">
                   <h2 className="task-title">{task.title.trim() || '(untitled task)'}</h2>
                   {task.brief && <p className="task-brief">{task.brief}</p>}
@@ -289,7 +332,7 @@ export function TaskBoard() {
                     ? <span className="chip change">{BRANCH_ICON}Change ready</span>
                     : <span className="chip accent">Synthesis ready</span>)}
                 </div>
-                <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }))}</div>
+                <div className="task-actions">{actionsFor(task, archive, (t, whole) => setToDelete({ task: t, whole }), setHistory)}</div>
               </li>
             ))}
           </ul>
@@ -297,7 +340,7 @@ export function TaskBoard() {
             <div className="empty-note" role="status">
               <p>
                 {q ? <>No tasks match “{query.trim()}”{filter !== 'all' ? <> under {filterLabel}</> : null}.</> : <>No tasks are {filterLabel.toLowerCase()}.</>}
-                {q && ' This box only filters task titles; to search what was said, use the box below.'}
+                {q && ' This box only looks at titles and briefs; to search what was said, use the box below.'}
               </p>
               <div className="empty-actions">
                 {q && <button type="button" className="btn" onClick={() => setQuery('')}>Clear search</button>}
@@ -308,12 +351,14 @@ export function TaskBoard() {
         </>
       )}
 
+      {history && <PastSessions task={history} onClose={() => setHistory(null)} />}
+
       {toDelete && (
         <ConfirmDialog
           title={toDelete.whole ? 'Delete this task?' : 'Delete this session?'}
           message={!toDelete.whole
             ? 'Its conversation, results and cost record are removed for good. The task stays. To keep the record but stop it from shaping later sessions, archive it instead.'
-            : toDelete.task.last_session_id
+            : toDelete.task.last_session_id || toDelete.task.session_count
               ? 'The task, all of its sessions, their conversations and cost records, and anything attached are removed for good.'
               : 'The task and anything attached to it are removed for good. It has not run yet, so there is no conversation to lose.'}
           confirmLabel={toDelete.whole ? 'Delete task' : 'Delete session'}

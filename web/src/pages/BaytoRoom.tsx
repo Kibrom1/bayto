@@ -30,6 +30,7 @@ import { RoomRail } from '../components/RoomRail'
 import { ReadNote } from '../components/ReadNote'
 import { LocalBadge } from '../components/LocalBadge'
 import { Synthesis, synthesisMarkdown } from './Synthesis'
+import { Markdown } from '../components/Markdown'
 import { agentHue, initials } from '../agentColor'
 import { getModels, type ModelCatalog } from '../api/models'
 import './BaytoRoom.css'
@@ -390,7 +391,7 @@ export function BaytoRoom() {
       )}
       {session.archived_at && (
         <div className="notice" role="status">
-          Archived. It is hidden from the task board, and the agents no longer see it as context for new sessions.
+          Archived. On the task list it is under the task's past sessions, and the agents no longer see it as context for new sessions.
           {session.status !== 'failed' && FINISHED.includes(session.status) && stopReasonText(session.stop_reason) && <> It ended because {stopReasonText(session.stop_reason)}.</>}
         </div>
       )}
@@ -475,7 +476,7 @@ export function BaytoRoom() {
                         {known && info.stance && <span className="msg-stance">{info.stance}</span>}
                         {known && <LocalBadge meta={m.meta} />}
                       </div>
-                      <div className="msg-body">{splitVerdict(m.body).text}</div>
+                      <div className="msg-body">{known ? <Markdown text={splitVerdict(m.body).text} /> : splitVerdict(m.body).text}</div>
                       {splitVerdict(m.body).verdict && <span className="chip verdict">Verdict: {splitVerdict(m.body).verdict}</span>}
                       {known && <ReadNote meta={m.meta} />}
                     </div>
@@ -487,7 +488,7 @@ export function BaytoRoom() {
                   <span className="avatar" aria-hidden="true">{initials(display(role).name)}</span>
                   <div className="msg-main">
                     <div className="msg-head"><span className="msg-name">{display(role).name}</span><span className="msg-stance">responding…</span></div>
-                    <div className="msg-body">{turn.text}<span className="cursor" aria-hidden="true">▍</span></div>
+                    <div className="msg-body">{turn.text ? <Markdown text={turn.text} /> : <span className="cursor" aria-hidden="true">▍</span>}</div>
                     {turn.tool && <div className="tool-line">Using {turn.tool}</div>}
                   </div>
                 </article>

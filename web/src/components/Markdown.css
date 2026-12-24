@@ -1,0 +1,23 @@
+/* Agent text. Sizes and colours come from the surrounding block. */
+.md { white-space: normal; overflow-wrap: anywhere; }
+.md > * { margin: 0 0 0.75em; }
+.md > :last-child { margin-bottom: 0; }
+.md p { white-space: pre-line; } /* agents break lines without a blank line between them */
+.md li > p { margin: 0; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li + li { margin-top: 0.2em; }
+.md li > ul, .md li > ol { margin: 0.2em 0 0; }
+.md .md-h { font-weight: 700; }
+.md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.md blockquote { padding-left: 0.9em; border-left: 3px solid var(--line); color: var(--ink-2); }
+.md hr { border: 0; border-top: 1px solid var(--line); }
+.md code { font-family: var(--mono); font-size: 0.88em; padding: 0.1em 0.35em; border-radius: 5px; background: color-mix(in srgb, currentColor 11%, transparent); }
+.md pre { padding: 0.75em 0.9em; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); line-height: 1.5; }
+.md pre code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.md-scroll { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 0.94em; overflow-wrap: normal; }
+.md th, .md td { padding: 0.35em 0.75em; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.md th { font-weight: 650; background: var(--surface-2); }
+/* The typing mark goes after the last word, not on a line of its own. */
+.msg.live .md > :last-child::after { content: ' ▍' / ''; animation: pulse 1s steps(2) infinite; }
+@media (prefers-reduced-motion: reduce) { .msg.live .md > :last-child::after { animation: none; } }

@@ -1,25 +1,33 @@
 import type { ArtifactOut } from '../api/sessions'
+import { Markdown } from '../components/Markdown'
 
 const label = (key: string) => key.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+
+// The database does not keep the writer's order of fields, so put the answer first (api/export.py does the same).
+const ANSWER_FIRST = ['verdict', 'decision', 'recommendation', 'answer']
+function fields(value: object): [string, unknown][] {
+  const rank = (k: string) => { const i = ANSWER_FIRST.indexOf(k.toLowerCase()); return i < 0 ? ANSWER_FIRST.length : i }
+  return Object.entries(value).sort(([a], [b]) => rank(a) - rank(b))
+}
 
 // The synthesizer chooses the shape of content_json, so render whatever arrives.
 function Value({ value, depth = 0 }: { value: unknown; depth?: number }) {
   if (value === null || value === undefined || value === '') return null
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return <p className="syn-text">{String(value)}</p>
+    return <div className="syn-text"><Markdown text={String(value)} /></div>
   }
   if (Array.isArray(value)) {
     return (
       <ul className="syn-list">
         {value.map((v, i) => (
-          <li key={i}>{typeof v === 'object' && v !== null ? <Value value={v} depth={depth + 1} /> : String(v)}</li>
+          <li key={i}>{typeof v === 'object' && v !== null ? <Value value={v} depth={depth + 1} /> : <Markdown text={String(v)} />}</li>
         ))}
       </ul>
     )
   }
   return (
     <div className="syn-group">
-      {Object.entries(value as Record<string, unknown>).map(([k, v]) => (
+      {fields(value).map(([k, v]) => (
         <section key={k} className={depth === 0 ? `syn-sec syn-sec-${k.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined}>
           {depth === 0 ? <h3 className="syn-h">{label(k)}</h3> : <h4 className="syn-h2">{label(k)}</h4>}
           <Value value={v} depth={depth + 1} />
@@ -35,7 +43,7 @@ function toMarkdown(value: unknown, depth = 0): string {
   if (Array.isArray(value)) {
     return value.map((v) => (typeof v === 'object' && v !== null ? toMarkdown(v, depth + 1) : `- ${String(v)}\n`)).join('') + '\n'
   }
-  return Object.entries(value as Record<string, unknown>)
+  return fields(value)
     .map(([k, v]) => `${'#'.repeat(Math.min(depth + 2, 5))} ${label(k)}\n\n${toMarkdown(v, depth + 1)}`)
     .join('')
 }

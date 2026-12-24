@@ -10,6 +10,8 @@ export interface Task {
   // Derived from the last session's status; null if the task has no sessions yet.
   status: string | null
   last_session_id: string | null
+  // Every session, archived ones too (last_session_id leaves those out).
+  session_count?: number
   output_artifact_id: string | null
   // Build mode: the local repository the team may change. Null for discussion-only tasks.
   workspace?: Workspace | null
@@ -80,6 +82,23 @@ export async function listTasks(): Promise<Task[]> {
   if (!res.ok) {
     throw new ApiError(res.status, `GET /tasks failed: ${res.status} ${await parseError(res)}`)
   }
+  return res.json()
+}
+
+export interface TaskSession {
+  id: string
+  status: string
+  mode: string
+  started_at: string | null
+  ended_at: string | null
+  archived_at: string | null
+  has_result: boolean
+}
+
+/** Every session of a task, latest first, archived ones too (GET /tasks/{id}/sessions). */
+export async function listTaskSessions(taskId: string): Promise<TaskSession[]> {
+  const res = await fetch(`/tasks/${taskId}/sessions`)
+  if (!res.ok) throw new ApiError(res.status, await parseError(res))
   return res.json()
 }
 

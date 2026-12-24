@@ -9,6 +9,7 @@ from ..models_catalog import catalog, default_model_id
 from ..providers import provider_needs
 from ..providers.gateway import gateway_build_allowed
 from ..providers.registry import LABELS
+from ..seed import AGENT_MODEL
 
 router = APIRouter()
 
@@ -28,7 +29,8 @@ class ModelOut(BaseModel):
 
 class ModelsOut(BaseModel):
     models: list[ModelOut]
-    default: str
+    default: str        # the catalogue's reference model, for cost estimates
+    agent_default: str  # what an agent runs on when nobody picked a model for it
 
 
 @router.get("/models", response_model=ModelsOut)
@@ -39,5 +41,5 @@ async def list_models() -> ModelsOut:
                          ready=provider_needs(m.provider) is None, needs=provider_needs(m.provider),
                          build_ok=m.provider == "anthropic" or (m.provider == "gateway" and gateway_build_allowed()))
                 for m in catalog()],
-        default=default_model_id(),
+        default=default_model_id(), agent_default=AGENT_MODEL,
     )

@@ -42,6 +42,28 @@ afterEach(() => {
 })
 
 describe('TaskBoard', () => {
+  it('does not call a task with only archived sessions "Not started", and lists those sessions', async () => {
+    const past = [{ id: 's9', status: 'finished', mode: 'debate', started_at: '2026-12-01T10:00:00Z', ended_at: null, archived_at: '2026-12-02T10:00:00Z', has_result: true }]
+    vi.mocked(fetch).mockImplementation(async (url) => jsonResponse(String(url).endsWith('/sessions') ? past : [{ ...TASKS[1], session_count: 1 }]))
+    render(<MemoryRouter><TaskBoard /></MemoryRouter>)
+    expect(await screen.findByText('Archived', { selector: '.chip' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Not started' }))
+    expect(screen.queryByText('Review the pricing page')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Archived' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Past sessions' }))
+    const dialog = screen.getByRole('dialog', { name: 'Past sessions' })
+    expect(await within(dialog).findByRole('link')).toHaveAttribute('href', '/room/s9')
+    expect(within(dialog).getByText('Archived', { selector: '.chip' })).toBeInTheDocument()
+  })
+
+  it('offers past sessions in the menu only when there is more than one', async () => {
+    vi.mocked(fetch).mockImplementation(async () => jsonResponse([{ ...TASKS[0], session_count: 3 }, { ...TASKS[1], id: 't3', last_session_id: 's3', status: 'finished', session_count: 1 }]))
+    render(<MemoryRouter><TaskBoard /></MemoryRouter>)
+    await screen.findByText('Write a launch memo')
+    expect(screen.getAllByText(/^Past sessions/)).toHaveLength(1)
+    expect(screen.getByText('Past sessions (3)')).toBeInTheDocument()
+  })
+
   it('keeps the statuses current while it is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -84,7 +106,7 @@ describe('TaskBoard', () => {
     expect(screen.getAllByLabelText(/More actions for/)).toHaveLength(2)  // every task that is not running
 
     await userEvent.click(screen.getAllByLabelText(/More actions for/)[0])
-    await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Archive session' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/sessions/s1/archive', { method: 'POST' }))
 
     await userEvent.click(screen.getAllByLabelText(/More actions for/)[0])
@@ -105,7 +127,7 @@ describe('TaskBoard', () => {
     await screen.findByText('Write a launch memo')
     const more = screen.getAllByLabelText(/More actions for/)
     await userEvent.click(more[more.length - 1])
-    expect(screen.getAllByRole('button', { name: 'Archive' })).toHaveLength(1) // only the task with a session
+    expect(screen.getAllByRole('button', { name: 'Archive session' })).toHaveLength(1) // only the task with a session
     const menuItems = screen.getAllByRole('button', { name: 'Delete task' })
     await userEvent.click(menuItems[menuItems.length - 1])
     const confirm = await screen.findAllByRole('button', { name: 'Delete task' })
@@ -192,7 +214,7 @@ describe('TaskBoard', () => {
     render(<MemoryRouter><TaskBoard /></MemoryRouter>)
     const more = (await screen.findAllByLabelText(/More actions for/))[0]
     await userEvent.click(more)
-    const archive = screen.getByRole('button', { name: 'Archive' })
+    const archive = screen.getByRole('button', { name: 'Archive session' })
     const del = screen.getByRole('button', { name: 'Delete session' })
     archive.focus()
     await userEvent.keyboard('{ArrowDown}')
@@ -306,13 +328,13 @@ describe('TaskBoard wording and row actions', () => {
 
   it('relabels the first search as a title filter', async () => {
     await board([T({})])
-    expect(screen.getByLabelText('Filter by title')).toBeInTheDocument()
+    expect(screen.getByLabelText('Filter by title or brief')).toBeInTheDocument()
     expect(screen.queryByLabelText('Search tasks')).toBeNull()
   })
 
   it('names the query in the empty state and clears it', async () => {
     await board([T({ title: 'Alpha' })])
-    await userEvent.type(screen.getByLabelText('Filter by title'), 'zzz')
+    await userEvent.type(screen.getByLabelText('Filter by title or brief'), 'zzz')
     expect(screen.getByRole('status')).toHaveTextContent('No tasks match “zzz”')
     await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
     expect(screen.getByText('Alpha')).toBeInTheDocument()

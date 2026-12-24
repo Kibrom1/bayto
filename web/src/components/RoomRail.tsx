@@ -1,3 +1,4 @@
+import { Markdown } from './Markdown'
 import { useEffect, useState } from 'react'
 import { Modal, ConfirmDialog } from './Dialog'
 import { ContextCard } from './ContextCard'
@@ -168,7 +169,7 @@ export function RoomRail({ detail, sessionId, railOpen = false, onRailClose, dis
         {summary && (
           <div className="mod-card">
             <h2>Moderator summary</h2>
-            <p className="summary">{summary}</p>
+            <div className="summary"><Markdown text={summary} /></div>
           </div>
         )}
         <h2>Usage vs budget</h2>

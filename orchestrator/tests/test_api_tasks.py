@@ -268,3 +268,27 @@ async def test_a_session_that_is_starting_is_shown_instead_of_the_finished_one(l
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         [body] = [t for t in (await client.get("/tasks")).json() if t["id"] == str(task.id)]
     assert body["status"] == "starting" and body["output_artifact_id"] is None
+
+
+async def test_a_tasks_archived_and_earlier_sessions_can_still_be_found(live_sessionmaker):
+    """Archiving the only session left the board saying "not started", with no link to the discussion."""
+    task = await _make_task(live_sessionmaker)
+    mode = await _make_mode(live_sessionmaker, "m-history")
+    now = datetime.now(timezone.utc)
+    async with live_sessionmaker() as db:
+        old, new = (Session(task_id=task.id, mode_id=mode.id, status="finished", archived_at=now,
+                            started_at=now - timedelta(hours=h)) for h in (2, 1))
+        db.add_all([old, new])
+        await db.flush()
+        db.add(Artifact(session_id=old.id, type="synthesis", content_json={}, source_turn_ids=[]))
+        await db.commit()
+        ids = [str(new.id), str(old.id)]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        [listed] = [t for t in (await client.get("/tasks")).json() if t["id"] == str(task.id)]
+        sessions = (await client.get(f"/tasks/{task.id}/sessions")).json()
+        missing = await client.get(f"/tasks/{uuid.uuid4()}/sessions")
+    assert (listed["last_session_id"], listed["session_count"]) == (None, 2)
+    assert [s["id"] for s in sessions] == ids
+    assert [s["has_result"] for s in sessions] == [False, True]
+    assert all(s["archived_at"] and s["mode"] == "m-history" for s in sessions)
+    assert missing.status_code == 404

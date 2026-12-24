@@ -36,6 +36,11 @@ Test commands the team may run: `cd agent-comms && uv run pytest`, `cd orchestra
 
 | Date | Issue | Severity | Change | Test | PR |
 |---|---|---|---|---|---|
+| 2026-12-24 | Archiving a task's only session made the board say "Not started", and no link led to that discussion or to any earlier one | high | "Archived" status and filter; Past sessions list | `test_a_tasks_archived_and_earlier_sessions_can_still_be_found`; TaskBoard tests; browser | #263 |
+| 2026-12-24 | Agents' Markdown was shown raw: asterisks, table pipes, code fences | medium | rendered; images become links, HTML stays text | `Markdown.test.tsx`; live | #263 |
+| 2026-12-24 | The result card and the export could put reasons above the decision (the database reorders fields) | low | the answer comes first | `puts the answer first whatever order the fields arrive in` | #263 |
+| 2026-12-24 | The agent form said "Standard (Sonnet 5.5)", but such an agent runs on Sonnet 5 | medium | the form names the model really used | `test_get_models_returns_the_catalogue_and_default`; browser | #263 |
+| 2026-12-24 | Known high-severity advisories in web packages (react-router, parse5, undici) | medium | patched versions | `npm audit`: 0 | #263 |
 | 2026-12-24 | A room left open on a session deleted elsewhere kept asking for it every few seconds and said nothing | low | says it was deleted and stops asking | `says so and stops asking when the session is deleted while the room is open`; live | #262 |
 | 2026-12-24 | The start text showed a command ("sbx env create"); the model pickers on the setup page were unstyled | low | plain words, shared field style | seen in a browser | #262 |
 | 2026-12-24 | The moderator's own model calls (summaries, scoring, the write-up) were missing from the spend and from the dollar cap | high | every call goes to the session's ledger | `test_the_moderators_own_calls_count_towards_the_dollar_cap`, `test_what_a_call_cost_is_collected_once_and_a_rejected_reply_counts_too` | #260 |

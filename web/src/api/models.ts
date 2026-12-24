@@ -17,6 +17,7 @@ export interface ModelInfo {
 export interface ModelCatalog {
   models: ModelInfo[]
   default: string
+  agent_default?: string // what an agent runs on when nobody picked a model for it
 }
 
 export async function getModels(): Promise<ModelCatalog> {
@@ -36,7 +37,13 @@ export function costFactor(catalog: ModelCatalog | null, modelId: string | null 
 }
 
 export const modelLabel = (catalog: ModelCatalog | null, id: string | null | undefined) =>
-  id ? catalog?.models.find((m) => m.id === id)?.label ?? id : null
+  id ? catalog?.models.find((m) => m.id === id)?.label ?? readableId(id) : null
+
+/** Agents may run on a Claude model that is no longer offered in the catalogue: "claude-sonnet-5" reads "Sonnet 5". */
+function readableId(id: string): string {
+  const m = id.match(/^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?$/)
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : id
+}
 
 /** Text for a model in a select: other providers are named, and an unconfigured one says what it needs. */
 export function modelOptionText(m: ModelInfo): string {
