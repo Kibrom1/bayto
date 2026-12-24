@@ -159,8 +159,8 @@ async def test_create_session_rejects_an_unknown_model(live_sessionmaker, monkey
 # ---------------------------------------------------------------- legacy ids still load
 
 async def test_continue_keeps_a_legacy_pre_catalog_model_id(live_sessionmaker, monkeypatch):
-    """A SessionAgent.model written before this catalogue existed (seed.py's old
-    AGENT_MODEL, "claude-sonnet-5" -- confirmed not one of the three catalog ids) must
+    """A SessionAgent.model written before this catalogue existed (the agents' old
+    default, "claude-sonnet-5" -- confirmed not one of the three catalog ids) must
     still load: /continue only ever copies the stored value, never validates it."""
     monkeypatch.setenv("BAYTO_MODES_DIR", str(FIXTURES))
     task_id, mode_id, agent_ids = await _seed(live_sessionmaker)

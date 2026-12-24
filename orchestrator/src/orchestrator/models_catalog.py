@@ -2,7 +2,7 @@
 
 This module validates NEW writes only: `is_known_model()` is called from
 `POST /sessions`'s roster loop, never from a read path. A seat's stored model that predates
-this catalogue (e.g. `seed.py`'s legacy `AGENT_MODEL`, "claude-sonnet-5") is simply carried
+this catalogue (e.g. "claude-sonnet-5", every agent's model until 2026-12-24) is simply carried
 forward unchanged wherever it's read (`POST /sessions/{id}/continue`, `api/runtime.py`'s
 `model=sa.model or a.model`) -- that's what keeps old sessions and seeded agents loading.
 """

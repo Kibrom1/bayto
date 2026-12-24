@@ -58,7 +58,7 @@ class ModelInfo:
 
 - `POST /sessions` and `POST /sessions/{id}/continue`: a seat `model` must be `null` or a catalogue id, otherwise `422 invalid_model` with the field `roster.model`. Today a typo only fails when that seat first speaks.
 - Agent create and update (`api/agents.py`): add an optional `model` field (`null` means "use the default"), validated the same way. Custom agents then carry their own default, and a seat can still override it.
-- Existing rows are left alone. A stored model that is not in the catalogue (for example the legacy `claude-sonnet-5`) is treated as valid when read, so old sessions and seeded agents keep working; only new writes are checked.
+- Existing rows are left alone. A stored model that is not in the catalogue (for example `claude-sonnet-5`, the agents' default until 2026-12-24) is treated as valid when read, so old sessions and seeded agents keep working; only new writes are checked.
 - Build mode: the pipeline roles (architect, developer, tester, reviewer) take the same per-seat model through `team.tsv`. Allow it, but default to the standard tier, and show a note that a small model on the developer seat may fail more tests.
 
 ### 3. UI
