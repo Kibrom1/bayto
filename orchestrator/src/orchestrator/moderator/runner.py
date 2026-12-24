@@ -86,6 +86,7 @@ from ..floor import (
     Parallel,
     PersonaBrief,
     StopRulesConfig,
+    changed_nothing,
     evidence_ok,
     parse_verdict,
 )
@@ -452,11 +453,15 @@ class ModeratorRunner:
                 last_speaker = agent.role if agent else None
             last_verdict = parse_verdict(last_turn.content) if (self._pipeline and last_turn is not None) else None
             last_evidence_ok = failure_accepted = False
+            sent_back_by = None
             if self._pipeline and last_turn is not None:
                 workspace = await session.scalar(select(Task.workspace).join(SessionRow, SessionRow.task_id == Task.id)
                                                  .where(SessionRow.id == self._session_id))
                 last_evidence_ok = evidence_ok(last_turn.content, last_turn.tool_calls_json,
                                                (workspace or {}).get("test_command"))
+                if last_verdict == "implemented" and changed_nothing(last_turn.tool_calls_json,
+                                                                     (workspace or {}).get("test_command")):
+                    sent_back_by = await self._sent_back_by(session, last_turn, last_speaker)
                 if last_verdict == "pass" and not last_evidence_ok:
                     failure_accepted = await self._failure_accepted(session, last_speaker)
             turns_by_role: dict[str, int] = {}
@@ -509,8 +514,23 @@ class ModeratorRunner:
             consecutive_same_speaker=consecutive_same_speaker,
             last_evidence_ok=last_evidence_ok,
             failure_accepted=failure_accepted,
+            sent_back_by=sent_back_by,
             human_replied_since_last_turn=human_replied,
         )
+
+    async def _sent_back_by(self, session, last_turn, speaker: str | None) -> str | None:
+        """The seat that sent the last speaker back in the turn before, unless a person wrote a note in between: then
+        the speaker had something else to go by."""
+        before = (await session.execute(
+            select(Turn.content, Agent.role).join(Agent, Agent.id == Turn.speaker_id)
+            .where(Turn.session_id == self._session_id, Turn.seq < last_turn.seq).order_by(Turn.seq.desc()).limit(1))).first()
+        if before is None or before.role == speaker or parse_verdict(before.content) not in ("fail", "changes"):
+            return None
+        newest = {who: seq for who, seq in (await session.execute(
+            select(MessageRow.from_, func.max(MessageRow.seq)).where(
+                MessageRow.session_id == self._session_id, MessageRow.kind != "assignment",
+                MessageRow.from_.in_(["human", before.role])).group_by(MessageRow.from_))).all()}
+        return None if newest.get("human", -1) > newest.get(before.role, -1) else before.role
 
     async def _accepted_before(self, session, follow_up: dict | None) -> str | None:
         """The test failure that the person let stand in the finished Build this one changes, in the words of its result."""

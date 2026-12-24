@@ -46,6 +46,26 @@ def recorded_exit(tool_calls: object, test_command: str | None) -> int | None:
     return None
 
 
+_EDIT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_LOOKING = re.compile(r"git (?:-C \S+ )?(?:status|diff|log|show)\b")
+
+
+def changed_nothing(tool_calls: object, test_command: str | None) -> bool:
+    """A turn that only looked: no edit, no command that could change something, and no passing run of the tests (a test
+    that failed by chance deserves another try). False when nothing was recorded, since then nobody knows."""
+    if not isinstance(tool_calls, list) or recorded_exit(tool_calls, test_command) == 0:
+        return False
+    tests = " ".join((test_command or "").split())
+    for call in tool_calls:
+        if call.get("name") in _EDIT_TOOLS:
+            return False
+        if call.get("name") == "Bash":
+            command = " ".join(str(call.get("command") or "").removesuffix("2>&1").split())
+            if not (_LOOKING.match(command) or (tests and command.startswith(tests))):
+                return False
+    return True
+
+
 def evidence_ok(text: str | None, tool_calls: object = None, test_command: str | None = None) -> bool:
     """Did the tests pass? What Bayto recorded decides. Only when it recorded nothing does the report have to show it:
     at least one command (code fence, backticks or a `$ ` line) and at least one exit code, all of them 0. The report
@@ -87,6 +107,11 @@ class PipelineFloorPolicy:
             return AskHuman(reason=f"{view.last_speaker} reported '{view.last_verdict}' twice, but the test "
                                    "command was not seen to end with an exit code of 0. Its last message says what it "
                                    "ran. If a failing test may stay, say so here and press Resume")
+        if view.sent_back_by and not view.human_replied_since_last_turn:
+            # The same code would go to the same seat, which would say the same again until the turns ran out.
+            return AskHuman(reason=f"{view.sent_back_by} sent the work back, and {view.last_speaker} changed nothing. Their "
+                                   "last messages say why. Say here what should happen (for example, that a failing "
+                                   "test may stay) and press Resume")
         target = self._route.get(key)
         if target is None and view.human_replied_since_last_turn:
             # The speaker is stuck (for example 'blocked') and a person has answered: give the same role another

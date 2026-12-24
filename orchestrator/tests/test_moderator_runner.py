@@ -1015,6 +1015,8 @@ def _stream_build_seats(runner, mirror, sandbox, replies):
             yield ToolUse("Bash", id="t1")
             yield Commands(started={"t1": "pytest -q"})
             yield Commands(exit_codes={"t1": code})
+        elif role == "developer":
+            yield ToolUse("Edit")
         yield TurnResult(text=reply, tokens_in=1, tokens_out=1, cost=0.0, session_id="s")
 
     send = runner._conversation.send
@@ -1166,6 +1168,31 @@ async def test_a_failure_accepted_in_the_earlier_build_stays_accepted_for_a_chan
 
     assert result.reason == reason
     assert ("stock needs the office network" in sandbox.prompts[2]) is bool(earlier_exit)
+
+
+@pytest.mark.parametrize("dev_exit,note,turns", [
+    (1, False, ["architect", "developer", "qa-tester", "developer"]),               # nothing changed: ask
+    (0, False, ["architect", "developer", "qa-tester", "developer", "qa-tester"]),  # it passes now: test again
+    (1, True, ["architect", "developer", "qa-tester", "developer", "qa-tester"]),   # the person said how to go on
+])
+async def test_a_developer_who_changes_nothing_after_a_failure_does_not_go_round_again(tmp_path, live_sessionmaker, dev_exit, note, turns):
+    """Live, the same code went between developer and tester until the turns ran out: 9 turns, $0.54."""
+    session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path, {
+        "architect": ["Plan.\nVERDICT: planned"],
+        "developer": ["ok\nVERDICT: implemented", ("nothing to fix\nVERDICT: implemented", dev_exit)],
+        "qa-tester": [("stock fails\nVERDICT: fail", 1), "done\nVERDICT: unsure"]})
+    async with live_sessionmaker() as db:
+        task = await db.get(Task, (await db.get(Session, session_id)).task_id)
+        task.workspace = {"repo_path": "/x", "base_branch": "main", "test_command": "pytest -q"}
+        await db.commit()
+    for _ in range(3):
+        await runner.run_once()
+    if note:
+        await runner._conversation.send(sender="human", to=["*"], kind="note", body="Try it again.")
+
+    result = await _run_to_stop(runner)
+
+    assert result.reason == "needs_human" and sandbox.turns == turns
 
 
 async def test_build_pipeline_sends_a_bare_pass_back_and_tells_the_tester_why(tmp_path, live_sessionmaker):
