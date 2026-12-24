@@ -77,6 +77,11 @@ async def default_login_check() -> None:
     try:
         await check_login()
     except ClaudeCliError as exc:
+        if exc.limit is not None:  # signing in again would change nothing
+            raise HTTPException(503, detail={"error": {
+                "code": "usage_limit",
+                "detail": f"Your Claude account is out of usage for now. Claude says: {exc.limit.message.strip().rstrip('.')}. "
+                          "Nothing was lost: try again once you have usage."}}) from exc
         raise HTTPException(503, detail={"error": {
             "code": "moderator_login",
             "detail": f"The moderator cannot reach Claude: {exc}. Run `claude` in a terminal and use /login, then try again."}}) from exc
