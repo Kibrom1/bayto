@@ -1104,8 +1104,18 @@ async def test_a_build_waits_for_its_plan_to_be_approved(tmp_path, live_sessionm
     assert "wants it changed" not in sandbox.prompts[0]
 
     await runner._conversation.send(sender="human", to=["*"], kind="note", body="Good. Keep it short.")
+    await runner._conversation.send(sender="human", to=["architect"], kind="note", body="Between us: tidy later.")
     await put(status="active", plan_approval="approved")
+    hints = []
+    real = runner._synthesizer.synthesize
+
+    async def spy(view, summary, turns, synthesis_prompt_hint=None, **kw):
+        hints.append(synthesis_prompt_hint or "")
+        return await real(view, summary, turns, synthesis_prompt_hint=synthesis_prompt_hint, **kw)
+    runner._synthesizer.synthesize = spy
     assert (await _run_to_stop(runner)).reason == "build-complete"
+    assert "Leave a.py alone" in hints[0] and "Keep it short" in hints[0]  # the write-up knows what the person settled
+    assert "Between us" not in hints[0]
     assert sandbox.turns == ["architect", "architect", "developer", "qa-tester", "reviewer"]
     assert "Keep it short" in sandbox.prompts[2] and "wants it changed" not in sandbox.prompts[2]
 

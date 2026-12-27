@@ -103,6 +103,7 @@ STATUS_ACTIVE = "active"
 STATUS_NEEDS_HUMAN = "needs_human"
 _MAX_HUMAN_NOTES = 5  # most recent notes shown in one prompt
 _MAX_HUMAN_NOTE_CHARS = 2000
+_MAX_NOTES_IN_WRITE_UP = 20
 STATUS_FINISHED = "finished"
 # M2.8's POST /sessions/{id}/stop writes one of these two (never "needs_human", which
 # means something different -- a pause, not a stop request). STATUS_STOPPING is the
@@ -1405,6 +1406,18 @@ class ModeratorRunner:
         lines.append("")
         return "\n".join(lines)
 
+    async def _said_by_the_person(self, session) -> str:
+        """The person's messages to everyone, for the write-up ('' if none): the transcript it reads has only the seats'
+        turns, so it presented as open what the person had already settled. A message to one seat stays private."""
+        bodies = [body for to, body in (await session.execute(
+            select(MessageRow.to, MessageRow.body).where(
+                MessageRow.session_id == self._session_id, MessageRow.from_ == "human", MessageRow.kind == "note")
+            .order_by(MessageRow.seq))).all() if "*" in to][-_MAX_NOTES_IN_WRITE_UP:]
+        if not bodies:
+            return ""
+        return "\n".join(["During the session the person wrote this to everyone, in this order. What they settled here is "
+                          "settled: do not present it as open.", *(f"> {b.strip()[:_MAX_HUMAN_NOTE_CHARS]}" for b in bodies)])
+
     async def _recall_query(self, task_text: str, summary: str | None) -> str | None:
         """What the seat about to speak is working on (same query as for attachments); None when no seat is known."""
         if not self._grant_seat:
@@ -1798,6 +1811,9 @@ class ModeratorRunner:
             task_text = await self._task_text()
             if task_text:  # so the artifact answers the task, in the output type that was asked for
                 hint = f"{hint}\n\n{task_text}" if hint else task_text
+            said = await self._said_by_the_person(session)
+            if said:
+                hint = f"{hint}\n\n{said}" if hint else said
             extra = {"model": row.synthesis_model} if row.synthesis_model else {}  # the session's own writer, if set
             try:
                 async with self._counting():
