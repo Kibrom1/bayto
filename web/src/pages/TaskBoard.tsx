@@ -22,8 +22,9 @@ const STATUS_LABEL: Record<string, string> = {
   orphaned: 'Interrupted',
 }
 
-function statusChip(status: string | null, archived = false) {
+function statusChip(status: string | null, planWaits = false, archived = false) {
   if (archived) return <span className="chip"><span className="dot" />Archived</span>
+  if (planWaits) return <span className="chip warn"><span className="dot" />Approve plan</span>
   if (!status) return <span className="chip"><span className="dot" />Not started</span>
   const tone = status === 'active' ? 'ok' : status === 'failed' ? 'bad' : status === 'orphaned' ? 'warn' : status === 'needs_human' || status === 'stopping' || status === 'cancelling' ? 'warn' : ''
   return <span className={`chip ${tone}`}><span className="dot" />{STATUS_LABEL[status] ?? status}</span>
@@ -64,6 +65,7 @@ const BRANCH_ICON = (
   </svg>
 )
 const isChangeReady = (t: Task) => t.change_status === 'ready_to_merge'
+const needsReview = (t: Task) => isChangeReady(t) || !!t.plan_waits
 
 function actionsFor(task: Task, onArchive: (t: Task) => void, onDelete: (t: Task, whole: boolean) => void, onHistory: (t: Task) => void, onEdit: (t: Task) => void) {
   const status = task.status ?? ''
@@ -143,7 +145,7 @@ function PastSessions({ task, onClose }: { task: Task; onClose: () => void }) {
               <li key={s.id}>
                 <Link to={`/room/${s.id}`}>{when(s.started_at)}</Link>
                 <span className="past-meta">{s.mode.replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}{s.has_result ? ', has a result' : ''}</span>
-                {statusChip(s.status)}
+                {statusChip(s.status, s.plan_waits)}
                 {s.archived_at && <span className="chip">Archived</span>}
                 {s.question && <span className="past-question">Follow-up: {s.question}</span>}
               </li>
@@ -261,11 +263,11 @@ export function TaskBoard() {
   }
 
   const q = query.trim().toLowerCase()
-  // Tasks with a change waiting for review come first; otherwise the server's order is kept.
+  // Tasks with a change or a plan waiting for review come first; otherwise the server's order is kept.
   const visible = (tasks ?? [])
     .filter((t) => matches(t, filter) && (!q || `${t.title} ${t.brief ?? ''}`.toLowerCase().includes(q)))
     .map((t, i) => ({ t, i }))
-    .sort((a, b) => Number(isChangeReady(b.t)) - Number(isChangeReady(a.t)) || a.i - b.i)
+    .sort((a, b) => Number(needsReview(b.t)) - Number(needsReview(a.t)) || a.i - b.i)
     .map(({ t }) => t)
   const filterLabel = FILTERS.find((f) => f.id === filter)?.label ?? ''
 
@@ -341,7 +343,7 @@ export function TaskBoard() {
           <ul className="task-list">
             {visible.map((task) => (
               <li key={task.id} className="task-row">
-                <div className="task-status">{statusChip(task.status, isArchived(task))}</div>
+                <div className="task-status">{statusChip(task.status, task.plan_waits, isArchived(task))}</div>
                 <div className="task-main">
                   <h2 className="task-title">{task.title.trim() || '(untitled task)'}</h2>
                   {task.brief && <p className="task-brief">{task.brief}</p>}

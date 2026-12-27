@@ -538,12 +538,19 @@ class ResumeRequest(BaseModel):
     approve_plan: bool = False
 
 
+async def plans_waiting(db, sessions) -> set[uuid.UUID]:
+    """Which of these sessions are paused on a plan that the person has to approve? One query however many they are: the
+    board asks again every few seconds."""
+    paused = [s.id for s in sessions if s.plan_approval == "wanted" and s.status == STATUS_NEEDS_HUMAN]
+    if not paused:
+        return set()
+    latest = await db.execute(select(Turn.session_id, Turn.content).where(Turn.session_id.in_(paused))
+                              .distinct(Turn.session_id).order_by(Turn.session_id, Turn.seq.desc()))
+    return {sid for sid, content in latest if parse_verdict(content) == "planned"}
+
+
 async def _plan_waits(db, row: Session) -> bool:
-    """Is this session paused on a plan that the person has to approve?"""
-    if row.plan_approval != "wanted" or row.status != STATUS_NEEDS_HUMAN:
-        return False
-    return parse_verdict(await db.scalar(
-        select(Turn.content).where(Turn.session_id == row.id).order_by(Turn.seq.desc()).limit(1))) == "planned"
+    return row.id in await plans_waiting(db, [row])
 
 
 @router.post("/sessions/{session_id}/resume", status_code=202)

@@ -13,6 +13,8 @@ export interface Task {
   last_session_id: string | null
   // Every session, archived ones too (last_session_id leaves those out).
   session_count?: number
+  // The last session is paused on a plan that the person has to approve.
+  plan_waits?: boolean
   output_artifact_id: string | null
   change_status?: 'ready_to_merge' | 'needs_you' | null
   // Build mode: the local repository the team may change. Null for discussion-only tasks.
@@ -95,6 +97,7 @@ export interface TaskSession {
   ended_at: string | null
   archived_at: string | null
   has_result: boolean
+  plan_waits?: boolean
   /** The follow-up question it answers, when it is not about the task itself. */
   question?: string | null
 }
