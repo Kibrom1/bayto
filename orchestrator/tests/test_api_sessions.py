@@ -1530,3 +1530,52 @@ def test_seats_without_a_number_speak_in_the_order_they_were_listed():
         return {e.agent_id: e.seat_order for e in req.roster}
     assert order({"agent_id": a}, {"agent_id": b}) == {a: 0, b: 1}
     assert order({"agent_id": a}, {"agent_id": b, "seat_order": 3}, {"agent_id": c}) == {b: 3, a: 4, c: 5}
+
+
+async def test_a_plan_is_approved_only_while_it_waits_and_the_wish_is_kept(client, live_sessionmaker, monkeypatch):
+    async def launch(*_, **__):  # what the runner then does is test_moderator_runner.py's job
+        return None
+    monkeypatch.setattr("orchestrator.api.sessions.launch_runner", launch)
+    _wire_fakes(FakeSandboxProvider())
+    task_id, mode_id, agent_ids = await _seed(live_sessionmaker, mode_name="build", roles=BUILD_FOUR)
+    async with live_sessionmaker() as db:
+        row = Session(task_id=task_id, mode_id=mode_id, status="needs_human", plan_approval="wanted")
+        db.add(row)
+        await db.flush()
+        for i, a in enumerate(agent_ids):
+            db.add(SessionAgent(session_id=row.id, agent_id=a, agent_version="1", seat_order=i))
+        await db.commit()
+        sid = row.id
+    url, approve = f"/sessions/{sid}", {"approve_plan": True}
+    assert (await client.get(url)).json()["session"]["plan_waits"] is False  # paused before there was a plan
+    assert (await client.post(f"{url}/resume", json=approve)).json()["detail"]["error"]["code"] == "no_plan_waiting"
+    async with live_sessionmaker() as db:
+        assert (await db.get(Session, sid)).status == "needs_human"  # the refusal changed nothing
+        db.add(Turn(session_id=sid, seq=1, speaker_id=agent_ids[0], content="Plan.\nVERDICT: planned"))
+        await db.commit()
+    assert (await client.get(url)).json()["session"]["plan_waits"] is True
+    assert (await client.post(f"{url}/resume", json=approve)).status_code == 202
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, sid)
+        assert row.plan_approval == "approved"
+        row.status = "finished"
+        await db.commit()
+    assert (await client.get(url)).json()["session"]["plan_waits"] is False
+    assert "approved by the person" in (await client.get(f"{url}/export")).text
+    new = (await client.post(f"{url}/continue", json={"question": "Handle ß too."})).json()["session"]["id"]
+    async with live_sessionmaker() as db:
+        assert (await db.get(Session, uuid.UUID(new))).plan_approval == "wanted"  # a new plan is asked about again
+
+
+@pytest.mark.parametrize("mode_name,roles,kept", [("build", BUILD_FOUR, "wanted"), ("m", ("a", "b"), None)])
+async def test_only_a_build_can_ask_for_plan_approval(client, live_sessionmaker, mode_name, roles, kept, monkeypatch):
+    monkeypatch.setattr("orchestrator.api.sessions.resolve_mode", lambda name: None)
+    task_id, mode_id, agent_ids = await _seed(live_sessionmaker, mode_name=mode_name, roles=roles)
+    async with live_sessionmaker() as db:
+        (await db.get(Task, task_id)).workspace = {"repo_path": "/x", "base_branch": "main", "test_command": "pytest"}
+        await db.commit()
+    made = await client.post("/sessions", json={"task_id": str(task_id), "mode_id": str(mode_id), "approve_plan": True,
+                                                "roster": [{"agent_id": str(a), "seat_order": i} for i, a in enumerate(agent_ids)]})
+    assert made.status_code == 201, made.text
+    async with live_sessionmaker() as db:
+        assert (await db.get(Session, uuid.UUID(made.json()["session"]["id"]))).plan_approval == kept

@@ -139,6 +139,8 @@ async def build_record(sessionmaker: async_sessionmaker, session_id: uuid.UUID) 
         f"- Ended: {_ts(sess.ended_at)}",
         f"- Status: {_one_line(sess.status, 40)}",
         f"- Stop reason: {_one_line(stop) if stop else 'none recorded'}",
+        *([f"- Plan: {'approved by the person before the build' if sess.plan_approval == 'approved' else 'not approved'}"]
+          if sess.plan_approval else []),
         f"- Session id: {sess.id}",
     ])))
 

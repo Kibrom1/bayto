@@ -31,6 +31,7 @@ export interface SessionCreateRequest {
   roster: RosterEntry[]
   budget?: BudgetIn
   synthesis_model?: string // the model that writes the final synthesis; omitted = the app default
+  approve_plan?: boolean // Build: stop after the plan until the person approves it
 }
 
 export interface SessionOut {
@@ -92,6 +93,8 @@ export interface SessionDetailOut {
   stage_seconds?: number | null
   /** What this session answers about an earlier one of the same task. */
   follow_up?: { question?: string; session_id?: string; resumes?: string } | null
+  /** Paused on a Build's plan that the person has to approve. */
+  plan_waits?: boolean
 }
 
 export async function listTasks(): Promise<Task[]> {
@@ -219,9 +222,10 @@ export async function pauseSession(sessionId: string) {
   return res.json()
 }
 
-export async function resumeSession(sessionId: string) {
+export async function resumeSession(sessionId: string, approvePlan = false) {
   const res = await fetch(`/sessions/${sessionId}/resume`, {
     method: 'POST',
+    ...(approvePlan ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve_plan: true }) } : {}),
   })
   if (!res.ok) {
     throw new ApiError(res.status, await parseError(res))

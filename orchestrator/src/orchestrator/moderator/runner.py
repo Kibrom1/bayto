@@ -454,7 +454,10 @@ class ModeratorRunner:
             last_verdict = parse_verdict(last_turn.content) if (self._pipeline and last_turn is not None) else None
             last_evidence_ok = failure_accepted = False
             sent_back_by = None
+            plan_waits = False
             if self._pipeline and last_turn is not None:
+                plan_waits = last_verdict == "planned" and await session.scalar(
+                    select(SessionRow.plan_approval).where(SessionRow.id == self._session_id)) == "wanted"
                 workspace = await session.scalar(select(Task.workspace).join(SessionRow, SessionRow.task_id == Task.id)
                                                  .where(SessionRow.id == self._session_id))
                 last_evidence_ok = evidence_ok(last_turn.content, last_turn.tool_calls_json,
@@ -514,6 +517,7 @@ class ModeratorRunner:
             consecutive_same_speaker=consecutive_same_speaker,
             last_evidence_ok=last_evidence_ok,
             failure_accepted=failure_accepted,
+            plan_waits=plan_waits,
             sent_back_by=sent_back_by,
             human_replied_since_last_turn=human_replied,
         )
@@ -1475,6 +1479,10 @@ class ModeratorRunner:
             prev_summaries.append(recalled)
 
         if self._pipeline:
+            if view.plan_waits and self._grant_seat == view.last_speaker:
+                task_text += ("\n\nThe person read your plan and wants it changed; their message is below. Write the whole plan "
+                              "again with the changes, not only what is different: the developer works from your last message. "
+                              "Say in one line what you changed.")
             async with self._sessionmaker() as session:
                 if self._grant_seat and await self._note_after_report(session, self._grant_seat, upcoming=True):
                     # In the turn, not only in the role brief: a team that is already running has the brief it started with.

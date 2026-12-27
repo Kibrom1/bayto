@@ -91,6 +91,7 @@ export function SessionSetup() {
   const [dollars, setDollars] = useState('5')
   const [tokens, setTokens] = useState('200000')
   const [touched, setTouched] = useState(false)
+  const [approvePlan, setApprovePlan] = useState(false) // Build: stop after the plan until the person approves it
   const [docsFirst, setDocsFirst] = useState(false) // open the room paused, so documents can go in before anyone speaks
   const [submitting, setSubmitting] = useState(false)
   const [agentFilter, setAgentFilter] = useState('')
@@ -270,6 +271,7 @@ export function SessionSetup() {
         mode_id: modeId,
         roster: agentIds.map((agent_id, seat_order) => ({ agent_id, seat_order, ...(seatModels[agent_id] ? { model: seatModels[agent_id] } : {}) })),
         ...(synthesisModel ? { synthesis_model: synthesisModel } : {}),
+        ...(isBuild && approvePlan ? { approve_plan: true } : {}),
         budget: {
           tokens: tokens ? parseInt(tokens, 10) : undefined,
           dollars: cap > 0 ? cap : undefined,
@@ -517,6 +519,13 @@ export function SessionSetup() {
           )}
           {submitError && <div className="alert bad" role="alert">{submitError}</div>}
 
+          {isBuild && (
+            <label className="docs-first">
+              <input type="checkbox" checked={approvePlan} onChange={(e) => setApprovePlan(e.target.checked)} />{' '}
+              Let me approve the plan first
+              <span className="hint">The build pauses after the architect's plan. Nothing is written until you approve it, and you can ask for changes.</span>
+            </label>
+          )}
           <label className="docs-first">
             <input type="checkbox" checked={docsFirst} onChange={(e) => setDocsFirst(e.target.checked)} />{' '}
             Wait for my documents
