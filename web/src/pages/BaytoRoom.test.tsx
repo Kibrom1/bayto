@@ -492,6 +492,29 @@ describe('BaytoRoom', () => {
     expect(screen.queryByRole('button', { name: /end & synthesize/i })).toBeNull()
   })
 
+  it.each([true, false])('lets you answer a plan that waits, with what is still in the box: approve %s', async (approve) => {
+    const calls: [string, unknown][] = []
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const reply = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (init?.method === 'POST') { calls.push([url, init.body ? JSON.parse(String(init.body)) : null]); return reply({}) }
+      if (url === '/modes') return reply([{ id: 'm', name: 'build' }])
+      if (url.endsWith('/artifacts')) return reply({ artifacts: [] })
+      if (!url.startsWith('/sessions/')) return reply([])
+      return reply({ session: { id: 's1', task_id: 't', mode_id: 'm', status: 'needs_human', started_at: '2026-12-26T10:00:00Z', ended_at: null, round: 1,
+        budget: null, usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [], plan_waits: true } })
+    }))
+    render(<MemoryRouter initialEntries={['/room/s1']}><Routes><Route path="/room/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+    expect(await screen.findByText('The plan is ready.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.queryByLabelText('Send to')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ask for changes' })).toBeDisabled() // nothing to change it by yet
+    await userEvent.type(screen.getByLabelText('Interject'), 'Use b.py.')
+    await userEvent.click(screen.getByRole('button', { name: approve ? 'Approve plan' : 'Ask for changes' }))
+    await waitFor(() => expect(calls.map((c) => c[0])).toEqual(['/sessions/s1/interject', '/sessions/s1/resume']))
+    expect(calls[0][1]).toMatchObject({ body: 'Use b.py.' })
+    expect(calls[1][1]).toEqual(approve ? { approve_plan: true } : null)
+  })
+
   it('goes on with an interrupted Build, and says which one it goes on from', async () => {
     const calls: string[] = []
     const show = (over: object) => {

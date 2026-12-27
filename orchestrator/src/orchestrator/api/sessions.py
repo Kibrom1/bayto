@@ -24,6 +24,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from .. import audit, auto_resume
 from ..models import Agent, Artifact, Message, Mode, Report, Session, SessionAgent, Task, Turn, UsageLedger
+from ..floor.pipeline import parse_verdict
 from ..moderator.budget import session_usage
 from ..moderator.runner import STATUS_ACTIVE, STATUS_CANCELLING, STATUS_NEEDS_HUMAN, STATUS_STOPPING
 from ..models_catalog import seat_model_problem
@@ -82,6 +83,7 @@ class SessionCreateRequest(BaseModel):
     roster: list[RosterEntry] = Field(min_length=1, max_length=MAX_ROSTER)
     budget: BudgetIn | None = None
     synthesis_model: text(LABEL_MAX) | None = None  # the model that writes the final synthesis; null = the app default
+    approve_plan: bool = False  # Build: stop after the plan until the person approves it; other modes have no plan
 
     @model_validator(mode="after")
     def _roster_is_unique(self) -> "SessionCreateRequest":
@@ -171,7 +173,8 @@ async def create_session(
             raise HTTPException(422, detail=_error("invalid_mode", str(exc), "mode_id"))
 
         session_row = Session(task_id=req.task_id, mode_id=req.mode_id, status=STATUS_CREATED,
-                               budget=_budget_dict(req.budget), synthesis_model=req.synthesis_model)
+                               budget=_budget_dict(req.budget), synthesis_model=req.synthesis_model,
+                               plan_approval="wanted" if req.approve_plan and mode_row.name == "build" else None)
         db.add(session_row)
         await db.flush()
 
@@ -255,6 +258,7 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
             follow_up = {**(old.follow_up or {}), "resumes": str(session_id)}
         new = Session(task_id=old.task_id, mode_id=old.mode_id, status=STATUS_CREATED, budget=old.budget,
                       synthesis_model=old.synthesis_model,
+                      plan_approval="wanted" if old.plan_approval else None,  # a new plan, so it is asked again
                       follow_up=follow_up)
         db.add(new)
         await db.flush()
@@ -530,6 +534,18 @@ async def pause_session(
     return {"session": {"id": str(session_id), "status": STATUS_NEEDS_HUMAN}}
 
 
+class ResumeRequest(BaseModel):
+    approve_plan: bool = False
+
+
+async def _plan_waits(db, row: Session) -> bool:
+    """Is this session paused on a plan that the person has to approve?"""
+    if row.plan_approval != "wanted" or row.status != STATUS_NEEDS_HUMAN:
+        return False
+    return parse_verdict(await db.scalar(
+        select(Turn.content).where(Turn.session_id == row.id).order_by(Turn.seq.desc()).limit(1))) == "planned"
+
+
 @router.post("/sessions/{session_id}/resume", status_code=202)
 async def resume_session(
     session_id: uuid.UUID,
@@ -540,6 +556,7 @@ async def resume_session(
     synthesizer=Depends(get_synthesizer),
     scorer_factory=Depends(get_hand_raise_scorer_factory),
     login_check=Depends(get_login_check),
+    req: ResumeRequest | None = None,
 ) -> dict:
     """Resume a paused (`needs_human`) session by relaunching the ModeratorRunner via
     the same `launch_runner()` path M2.9's restart-reconcile already uses (reconcile.py's
@@ -552,7 +569,10 @@ async def resume_session(
 
     Guard: only `needs_human` sessions can be resumed. A fresh `launch_runner()` for an
     already-active session (e.g. a double-tap of /resume) would create a second parallel
-    runner, which is wrong -- the 409 prevents that."""
+    runner, which is wrong -- the 409 prevents that.
+
+    `approve_plan` lets a Build that waits on its plan go on to the developer. A resume without it gives the architect
+    another turn if the person wrote a note, and otherwise pauses again."""
     async with sessionmaker() as db:
         pre = await db.get(Session, session_id)
         if pre is None:
@@ -576,6 +596,12 @@ async def resume_session(
         # it reads `starting`, creates the sandbox if needed, then flips to `active`.
         # This also prevents a double-tap of /resume from racing into two parallel runners
         # (the second would see `starting`, not `needs_human`, and 409 immediately).
+        if req is not None and req.approve_plan:
+            if not await _plan_waits(db, row):
+                raise HTTPException(409, detail=_error("no_plan_waiting", "there is no plan waiting for approval"))
+            row.plan_approval = "approved"
+            audit.emit(action="session.plan_approved", summary="Approved the build plan", task_id=row.task_id,
+                       session_id=session_id, subject_type="session", subject_id=session_id)
         row.status = STATUS_STARTING
         audit.emit(action="session.resumed", summary="Resumed the session", task_id=row.task_id,
                            session_id=session_id, subject_type="session", subject_id=session_id)
@@ -858,6 +884,7 @@ class SessionDetailOut(BaseModel):
     archived_at: datetime | None = None
     follow_up: dict | None = None  # {question, session_id}: what this session answers about
     # an earlier one; {resumes}: the interrupted Build whose branch it goes on with. Either or both
+    plan_waits: bool = False  # paused on a plan: resume with approve_plan, or write a note and resume for a new plan
 
 
 class SessionDetailResponse(BaseModel):
@@ -896,11 +923,13 @@ async def get_session(
         turn_counts_rows = [(role, aid, turn_totals.get(aid, 0), muted) for role, aid, muted, removed_at in seats
                             if removed_at is None and (row.status != "created" or aid in turn_totals)]
 
+        plan_waits = await _plan_waits(db, row)
+
     usage = await session_usage(sessionmaker, session_id)
     return SessionDetailResponse(session=SessionDetailOut(
         id=row.id, task_id=row.task_id, mode_id=row.mode_id, status=row.status,
         started_at=row.started_at, ended_at=row.ended_at, round=max_round or 0, budget=row.budget, archived_at=row.archived_at,
-        follow_up=row.follow_up,
+        follow_up=row.follow_up, plan_waits=plan_waits,
         usage=UsageOut(tokens_in=usage.tokens_in, tokens_out=usage.tokens_out, cost=usage.cost),
         turn_counts=[TurnCountOut(participant=role, agent_id=agent_id, turns=count, model=seat_models.get(agent_id), muted=muted)
                      for role, agent_id, count, muted in turn_counts_rows],

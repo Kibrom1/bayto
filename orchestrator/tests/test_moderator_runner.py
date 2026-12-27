@@ -1079,6 +1079,47 @@ async def test_build_pipeline_plans_builds_fails_fixes_passes_and_finishes(tmp_p
         assert row.status == "finished" and row.stop_reason == "build_complete"
 
 
+async def test_a_build_waits_for_its_plan_to_be_approved(tmp_path, live_sessionmaker):
+    session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path, {
+        "architect": ["Plan: touch a.py.\nVERDICT: planned", "Plan: touch b.py.\nVERDICT: planned"],
+        "developer": ["Wrote b.py.\nVERDICT: implemented"], "qa-tester": ["exit 0\nVERDICT: pass"], "reviewer": ["ok\nVERDICT: approve"]})
+
+    async def put(**values):
+        async with live_sessionmaker() as db:
+            row = await db.get(Session, session_id)
+            for name, value in values.items():
+                setattr(row, name, value)
+            await db.commit()
+    await put(plan_approval="wanted")
+    # As in the app: the note a person writes during a pause is read before the next decision.
+    runner._mirror_sync = MessageMirror(FileTransport(tmp_path), live_sessionmaker, PubSub(), session_id=session_id).poll_once
+
+    assert (await _run_to_stop(runner)).reason == "needs_human" and sandbox.turns == ["architect"]
+    await put(status="active")  # resumed without a word: it asks again
+    assert (await _run_to_stop(runner)).reason == "needs_human" and sandbox.turns == ["architect"]
+    await runner._conversation.send(sender="human", to=["*"], kind="note", body="Leave a.py alone, use b.py.")
+    await put(status="active")
+    assert (await _run_to_stop(runner)).reason == "needs_human" and sandbox.turns == ["architect", "architect"]
+    assert "Leave a.py alone" in sandbox.prompts[1] and "wants it changed" in sandbox.prompts[1]
+    assert "wants it changed" not in sandbox.prompts[0]
+
+    await runner._conversation.send(sender="human", to=["*"], kind="note", body="Good. Keep it short.")
+    await runner._conversation.send(sender="human", to=["architect"], kind="note", body="Between us: tidy later.")
+    await put(status="active", plan_approval="approved")
+    hints = []
+    real = runner._synthesizer.synthesize
+
+    async def spy(view, summary, turns, synthesis_prompt_hint=None, **kw):
+        hints.append(synthesis_prompt_hint or "")
+        return await real(view, summary, turns, synthesis_prompt_hint=synthesis_prompt_hint, **kw)
+    runner._synthesizer.synthesize = spy
+    assert (await _run_to_stop(runner)).reason == "build-complete"
+    assert "Leave a.py alone" in hints[0] and "Keep it short" in hints[0]  # the write-up knows what the person settled
+    assert "Between us" not in hints[0]
+    assert sandbox.turns == ["architect", "architect", "developer", "qa-tester", "reviewer"]
+    assert "Keep it short" in sandbox.prompts[2] and "wants it changed" not in sandbox.prompts[2]
+
+
 async def test_build_pipeline_pauses_for_a_human_when_fix_cycles_run_out(tmp_path, live_sessionmaker):
     session_id, runner, sandbox = await _build_session(live_sessionmaker, tmp_path, {
         "architect": ["Plan.\nVERDICT: planned"],

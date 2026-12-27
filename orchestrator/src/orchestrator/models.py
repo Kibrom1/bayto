@@ -178,6 +178,8 @@ class Session(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # {"question", "session_id"} when a person asked something about an earlier session's answer; null = the task itself.
     follow_up: Mapped[dict | None] = mapped_column(JSONB)
+    # Build mode: "wanted" = stop after the plan until the person approves it, "approved" = they did; null = do not ask.
+    plan_approval: Mapped[str | None] = mapped_column(String)
 
 
 class SessionAgent(Base):

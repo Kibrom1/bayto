@@ -8,7 +8,8 @@ it needs is on the ConversationView.
 Safety valves, all of which stop the pipeline with `AskHuman` (a pause that keeps the work, never
 a failure): a verdict the route table does not know (for example `blocked`) that no person has answered yet (once they do, the same role goes again), a role that has used
 up its turns (`max_fix_cycles` extra turns for any role), a next role that is not seated, and a
-speaker who keeps omitting the verdict line.
+speaker who keeps omitting the verdict line. A session can also ask for a pause after the plan
+(`plan_waits`): only an explicit approval goes on, and a note gets a new plan.
 """
 from __future__ import annotations
 
@@ -112,6 +113,12 @@ class PipelineFloorPolicy:
             return AskHuman(reason=f"{view.sent_back_by} sent the work back, and {view.last_speaker} changed nothing. Their "
                                    "last messages say why. Say here what should happen (for example, that a failing "
                                    "test may stay) and press Resume")
+        if view.plan_waits:
+            if view.human_replied_since_last_turn and view.last_speaker in view.seat_order and view.last_speaker not in view.muted:
+                # They asked for changes. No turn cap: every round here is one that a person asked for.
+                return Grant(participant=view.last_speaker, reason="plan-changes")
+            return AskHuman(reason="the plan is ready for you. Nothing is built until you approve it. Press Approve plan, or "
+                                   "write what should change and press Ask for changes")
         target = self._route.get(key)
         if target is None and view.human_replied_since_last_turn:
             # The speaker is stuck (for example 'blocked') and a person has answered: give the same role another

@@ -316,12 +316,28 @@ function Room({ sessionId }: { sessionId?: string }) {
     }
   }
 
+  /** Answer a plan that waits for approval. Text still in the box goes along, so nobody has to press Send first. */
+  async function answerPlan(approve: boolean) {
+    if (sending) return
+    setSending(true)
+    await run(async () => {
+      const body = draft.trim()
+      if (body) {
+        await interjectSession(sessionId!, body)
+        setDraft('')
+        setNoted((n) => n + 1)
+      }
+      await resumeSession(sessionId!, approve)
+    }, approve ? 'Plan approved' : 'Changes sent to the architect')
+    setSending(false)
+  }
+
   async function send() {
     const body = draft.trim()
     if (!body || sending || !sessionId || !canType) return
     setSending(true)
     try {
-      await interjectSession(sessionId, body, target === '*' ? undefined : [target])
+      await interjectSession(sessionId, body, target === '*' || planWaits ? undefined : [target])
       setDraft('')
       if (paused) setNoted((n) => n + 1)
     } catch (err) {
@@ -351,6 +367,9 @@ function Room({ sessionId }: { sessionId?: string }) {
 
   const status = session.status
   const paused = PAUSED.includes(status)
+  const planWaits = paused && !!session.plan_waits
+  // The last thing said by anyone but the moderator is the person's: there is something to change the plan by.
+  const answered = messages.filter((m) => m.kind !== 'assignment' && m.from !== 'moderator').at(-1)?.from === 'human'
   const waiting = paused && !session.started_at // opened paused: nobody has spoken yet
   const finished = FINISHED.includes(status)
   // Only a running session has a runtime that can take a message (the server answers 409 otherwise).
@@ -391,7 +410,7 @@ function Room({ sessionId }: { sessionId?: string }) {
           </div>
         </div>
         <div className="room-actions">
-          {paused ? (
+          {planWaits ? null : paused ? (
             <button type="button" className="btn primary" onClick={() => run(() => resumeSession(sessionId!), waiting ? 'Session starting' : 'Session resumed')}>{waiting ? 'Start' : 'Resume'}</button>
           ) : status === 'created' ? (
             <button type="button" className="btn primary" onClick={() => run(() => startSession(sessionId!), 'Session starting')}>Start</button>
@@ -518,7 +537,16 @@ function Room({ sessionId }: { sessionId?: string }) {
           <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Continue with the same team</button></p>
         </div>
       )}
-      {paused && (
+      {planWaits && (
+        <div className="notice warn" role="status">
+          <p className="notice-line"><strong>The plan is ready.</strong> Nothing is built until you approve it. To change it, write what should be different below.</p>
+          <p className="notice-actions">
+            <button type="button" className="btn primary" disabled={sending} onClick={() => answerPlan(true)}>Approve plan</button>
+            <button type="button" className="btn" disabled={sending || !(draft.trim() || answered)} onClick={() => answerPlan(false)}>Ask for changes</button>
+          </p>
+        </div>
+      )}
+      {paused && !planWaits && (
         waiting
           ? <div className="notice" role="status">Nobody has spoken yet. Add your documents under Context, then press Start.</div>
           : <div className="notice warn" role="status">Paused. If an agent asked you something, answer below, then press Resume.</div>
@@ -598,17 +626,18 @@ function Room({ sessionId }: { sessionId?: string }) {
           ) : (
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
             <div className="composer-row">
-              <select aria-label="Send to" disabled={!canType} value={target} onChange={(e) => setTarget(e.target.value)}>
+              {/* A waiting plan is between the person and the architect; a note to another seat would not change it. */}
+              {!planWaits && <select aria-label="Send to" disabled={!canType} value={target} onChange={(e) => setTarget(e.target.value)}>
                 <option value="*">Everyone</option>
                 {roster.map((tc) => (
                   <option key={tc.agent_id} value={tc.participant ?? ''}>{display(tc.participant ?? 'unknown').name}</option>
                 ))}
-              </select>
+              </select>}
               <textarea
                 aria-label="Interject"
                 rows={1}
                 disabled={!canType}
-                placeholder={waiting ? 'Add a note for the team, then press Start' : sendBlocked === 'paused' ? 'Answer or steer, then press Resume' : sendBlocked === 'starting' ? 'Waiting for the session to start…' : 'Add your view or steer the discussion…'}
+                placeholder={planWaits ? 'What should change in the plan?' : waiting ? 'Add a note for the team, then press Start' : sendBlocked === 'paused' ? 'Answer or steer, then press Resume' : sendBlocked === 'starting' ? 'Waiting for the session to start…' : 'Add your view or steer the discussion…'}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -617,7 +646,9 @@ function Room({ sessionId }: { sessionId?: string }) {
               />
               <button type="submit" className="btn primary" disabled={!draft.trim() || sending || !canType}>Send</button>
             </div>
-            {sendBlocked === 'paused' ? (
+            {planWaits ? (
+              <p className="composer-hint">The architect gets this when you press Ask for changes. If you approve, the developer gets it.</p>
+            ) : sendBlocked === 'paused' ? (
               <p className="composer-hint">Paused. Your message is saved and the agents see it when you press {waiting ? 'Start' : 'Resume'}.</p>
             ) : sendBlocked === 'starting' ? (
               <p className="composer-hint">You can write once the session has started.</p>

@@ -217,3 +217,14 @@ def test_a_blocked_seat_gets_a_message_about_how_permissions_work():
     d = nxt(view("qa-tester", "blocked"))
     assert isinstance(d, AskHuman) and "press Resume" in d.reason and "Other allowed commands" in d.reason
     assert not d.reason.endswith(".")  # the transcript note adds its own full stop
+
+
+def test_a_plan_that_waits_goes_on_only_when_approved_and_a_note_gets_a_new_plan():
+    waiting = view("architect", "planned", turns={"architect": 9})
+    waiting.plan_waits = True
+    asked = nxt(waiting)
+    assert isinstance(asked, AskHuman) and "Approve plan" in asked.reason
+    waiting.human_replied_since_last_turn = True
+    assert nxt(waiting) == Grant(participant="architect", reason="plan-changes")  # a person asked, so no turn cap
+    waiting.muted = {"architect"}
+    assert isinstance(nxt(waiting), AskHuman)
