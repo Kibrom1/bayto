@@ -92,8 +92,14 @@ tools="$(awk '/^--/ {on = ($0 == "--allowedTools"); next} on {sub(/\(.*/, ""); i
 [ -z "$tools" ] || args+=(--tools "$tools")
 args+=(--strict-mcp-config --disable-slash-commands)
 # sbx writes a CLAUDE.md about the sandbox itself one folder above the project: 5,000 tokens a turn, and while it counts,
-# a project that only has an AGENTS.md never has it read.
-args+=(--settings "$(jq -cn --arg f "$(dirname "$(pwd -P)")/CLAUDE.md" '{claudeMdExcludes: [$f]}')")
+# a project that only has an AGENTS.md never has it read. The instruction files AI-DLC adds to a repository are left out
+# for the same two reasons: they are for the person's own Claude Code and were several times the size of the rest.
+left_out=("$(dirname "$(pwd -P)")/CLAUDE.md")
+if [ -f .claude/rules/aidlc.md ]; then
+  left_out+=("$(pwd -P)/.claude/rules/aidlc.md")
+  if grep -qx '@.claude/rules/aidlc.md' .claude/CLAUDE.md 2>/dev/null; then left_out+=("$(pwd -P)/.claude/CLAUDE.md"); fi
+fi
+args+=(--settings "$(jq -cn '{claudeMdExcludes: $ARGS.positional}' --args "${left_out[@]}")")
 echo $$ > "$FACTORY_DIR/turn-$role.pid"  # exec keeps this PID, so TURN_KILL can end the turn from another exec
 exec claude -p "${args[@]}" --add-dir "$WORKSPACE_DIR" --append-system-prompt "$(cat "$WORKSPACE_DIR/roles/$role.md")" \
   --output-format stream-json --verbose --include-partial-messages
