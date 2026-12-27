@@ -388,6 +388,35 @@ describe('TaskBoard wording and row actions', () => {
     expect(change).toHaveClass('change')
     expect(screen.getAllByText('Synthesis ready')).toHaveLength(2)
   })
+
+  it('says "Approve plan" for a waiting plan, lists it at the top and keeps it under "Paused"', async () => {
+    await board([
+      T({ id: '1', title: 'Paused one', status: 'needs_human', last_session_id: 's1', plan_waits: false }),
+      T({ id: '2', title: 'Plan one', status: 'needs_human', last_session_id: 's2', plan_waits: true }),
+      T({ id: '3', title: 'Code task', status: 'finished', last_session_id: 's3', change_status: 'ready_to_merge' }),
+      T({ id: '4', title: 'Plan two', status: 'needs_human', last_session_id: 's4', plan_waits: true }),
+    ])
+    const titles = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    const chip = (title: string) => screen.getByText(title).closest('li')!.querySelector('.task-status .chip')
+    expect(titles()).toEqual(['Plan one', 'Code task', 'Plan two', 'Paused one']) // the server's order decides among the first three
+    expect(chip('Plan one')).toHaveTextContent(/^Approve plan$/)
+    expect(chip('Plan one')).toHaveClass('warn')
+    expect(chip('Paused one')).toHaveTextContent(/^Paused$/)
+    await userEvent.click(screen.getByRole('button', { name: 'Paused' }))
+    expect(titles()).toEqual(['Plan one', 'Plan two', 'Paused one'])
+  })
+
+  it('says "Approve plan" for a waiting plan in "Past sessions"', async () => {
+    const session = { status: 'needs_human', mode: 'build', started_at: '2026-12-01T10:00:00Z', ended_at: null, archived_at: null, has_result: false }
+    vi.mocked(fetch).mockImplementation(async (url) => jsonResponse(String(url).endsWith('/sessions')
+      ? [{ ...session, id: 's1', plan_waits: true }, { ...session, id: 's2', plan_waits: false }]
+      : [T({ status: 'finished', last_session_id: 's3', session_count: 3 })]))
+    render(<MemoryRouter><TaskBoard /></MemoryRouter>)
+    await userEvent.click(await screen.findByLabelText(/More actions for/))
+    await userEvent.click(screen.getByRole('button', { name: /^Past sessions/ }))
+    const rows = await within(screen.getByRole('dialog', { name: 'Past sessions' })).findAllByRole('listitem')
+    expect(rows.map((r) => r.querySelector('.chip')!.textContent)).toEqual(['Approve plan', 'Paused'])
+  })
 })
 
 describe('UX-18 status filters', () => {

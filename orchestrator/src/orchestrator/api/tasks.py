@@ -401,6 +401,7 @@ class TaskListOut(BaseModel):
     status: str | None
     last_session_id: uuid.UUID | None  # archived sessions are left out here and in `status`
     session_count: int = 0  # every session, archived ones too: see GET /tasks/{id}/sessions
+    plan_waits: bool = False  # paused on a plan that the person has to approve
     output_artifact_id: uuid.UUID | None
     change_status: str | None = None  # a Build's result: ready_to_merge or needs_you; null when the last session was no Build
     workspace: dict | None = None  # Build mode: {repo_path, base_branch, test_command}
@@ -410,7 +411,7 @@ class TaskListOut(BaseModel):
 
 @router.get("/tasks", response_model=list[TaskListOut])
 async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> list[TaskListOut]:
-    from .sessions import _BUSY_STATUSES  # sessions imports this module's helpers too
+    from .sessions import _BUSY_STATUSES, plans_waiting  # sessions imports this module's helpers too
     async with sessionmaker() as db:
         tasks = (await db.execute(select(Task).order_by(Task.created_at.desc(), Task.id))).scalars().all()
         # "Last" means last activity, not last row inserted: a running session first (one that is still starting has
@@ -433,6 +434,7 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
         )).all()}
         counts = {task_id: n for task_id, n in (await db.execute(
             select(Session.task_id, func.count()).group_by(Session.task_id))).all()}
+        waiting = await plans_waiting(db, last.values())
         out = []
         for task in tasks:
             last_session = last.get(task.id)
@@ -443,6 +445,7 @@ async def list_tasks(sessionmaker: async_sessionmaker = Depends(get_db_sessionma
                 status=last_session.status if last_session is not None else None,
                 last_session_id=last_session.id if last_session is not None else None,
                 session_count=counts.get(task.id, 0),
+                plan_waits=last_session is not None and last_session.id in waiting,
                 output_artifact_id=output_artifact_id, workspace=task.workspace,
                 change_status=changes.get(last_session.id) if last_session is not None else None,
                 semantic_retrieval=task.semantic_retrieval, local_fallback=task.local_fallback,
@@ -457,6 +460,7 @@ class TaskSessionOut(BaseModel):
     ended_at: datetime | None
     archived_at: datetime | None
     has_result: bool
+    plan_waits: bool = False  # as in GET /tasks
     question: str | None = None  # the follow-up it answers; null = the task itself
 
 
@@ -465,6 +469,7 @@ async def list_task_sessions(task_id: uuid.UUID,
                              sessionmaker: async_sessionmaker = Depends(get_db_sessionmaker)) -> list[TaskSessionOut]:
     """Every session of a task, latest first, archived ones too. The board shows only one session per task, so without
     this an archived session, or an earlier one, could only be opened by someone who still had its address."""
+    from .sessions import plans_waiting  # sessions imports this module's helpers too
     async with sessionmaker() as db:
         if await db.get(Task, task_id) is None:
             raise HTTPException(status_code=404, detail={"error": {"code": "task_not_found", "detail": "task not found"}})
@@ -473,8 +478,9 @@ async def list_task_sessions(task_id: uuid.UUID,
             .order_by(Session.started_at.desc().nullslast(), Session.id))).all()
         done = set((await db.scalars(select(Artifact.session_id).where(
             Artifact.type == "synthesis", Artifact.session_id.in_([s.id for s, _ in rows])))).all())
+        waiting = await plans_waiting(db, [s for s, _ in rows])
         return [TaskSessionOut(id=s.id, status=s.status, mode=mode, started_at=s.started_at, ended_at=s.ended_at,
-                               archived_at=s.archived_at, has_result=s.id in done,
+                               archived_at=s.archived_at, has_result=s.id in done, plan_waits=s.id in waiting,
                                question=(s.follow_up or {}).get("question")) for s, mode in rows]
 
 

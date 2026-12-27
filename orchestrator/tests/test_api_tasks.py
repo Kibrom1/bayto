@@ -5,9 +5,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from sqlalchemy import event
 
 from orchestrator.app import app
-from orchestrator.models import Artifact, Mode, Session, Task, UsageLedger
+from orchestrator.db import get_engine
+from orchestrator.models import Agent, Artifact, Mode, Session, Task, Turn, UsageLedger
 
 
 async def test_create_task_persists_and_returns_it(live_sessionmaker):
@@ -321,6 +323,75 @@ async def test_a_tasks_archived_and_earlier_sessions_can_still_be_found(live_ses
     assert [s["question"] for s in sessions] == ["And Easter?", None]
     assert all(s["archived_at"] and s["mode"] == "m-history" for s in sessions)
     assert missing.status_code == 404
+
+
+async def _paused(sessionmaker, mode, agent, *turns, approval="wanted") -> tuple[str, uuid.UUID]:
+    """A task whose only session is paused after these turns."""
+    task = await _make_task(sessionmaker)
+    async with sessionmaker() as db:
+        row = Session(task_id=task.id, mode_id=mode.id, status="needs_human", plan_approval=approval,
+                      started_at=datetime.now(timezone.utc))
+        db.add(row)
+        await db.flush()
+        db.add_all([Turn(session_id=row.id, seq=i, speaker_id=agent.id, content=c) for i, c in enumerate(turns, 1)])
+        await db.commit()
+        return str(task.id), row.id
+
+
+async def _make_agent(sessionmaker) -> Agent:
+    async with sessionmaker() as db:
+        row = Agent(kind="native", name="architect", role="architect")
+        db.add(row)
+        await db.commit()
+        return row
+
+
+async def test_a_waiting_plan_is_marked_in_the_task_list_and_the_past_sessions(live_sessionmaker):
+    mode, agent = await _make_mode(live_sessionmaker, "build"), await _make_agent(live_sessionmaker)
+    plan = "Plan.\nVERDICT: planned"
+    waiting, waiting_session = await _paused(live_sessionmaker, mode, agent, "Which file?", plan)
+    others = [await _paused(live_sessionmaker, mode, agent, plan, approval="approved"),  # paused later in the Build
+              await _paused(live_sessionmaker, mode, agent),  # before there was a plan
+              await _paused(live_sessionmaker, mode, agent, plan, "Which file?"),  # the latest turn is no plan
+              await _paused(live_sessionmaker, mode, agent, plan, approval=None)]  # nobody asked to approve it
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async def past(task_id):
+            return [s["plan_waits"] for s in (await client.get(f"/tasks/{task_id}/sessions")).json()]
+        listed = {t["id"]: t["plan_waits"] for t in (await client.get("/tasks")).json()}
+        assert listed[waiting] is True and await past(waiting) == [True]
+        for task_id, _ in others:
+            assert listed[task_id] is False and await past(task_id) == [False]
+        async with live_sessionmaker() as db:
+            (await db.get(Session, waiting_session)).archived_at = datetime.now(timezone.utc)
+            await db.commit()
+        assert await past(waiting) == [True]
+
+
+async def test_the_task_list_runs_as_many_statements_for_three_waiting_plans_as_for_one(live_sessionmaker):
+    """The board reads the list every few seconds."""
+    mode, agent = await _make_mode(live_sessionmaker, "build"), await _make_agent(live_sessionmaker)
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, *_):
+        statements.append(statement)
+
+    async def read(client) -> tuple[int, int]:
+        statements.clear()
+        listed = (await client.get("/tasks")).json()
+        return sum(t["plan_waits"] for t in listed), len(statements)
+
+    engine = get_engine().sync_engine  # the app's own engine, not the fixture's
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            await _paused(live_sessionmaker, mode, agent, "VERDICT: planned")
+            waiting, one = await read(client)
+            assert waiting == 1 and any("FROM turn" in s for s in statements)  # the count sees the query for the plans
+            for _ in range(2):
+                await _paused(live_sessionmaker, mode, agent, "VERDICT: planned")
+            assert await read(client) == (3, one)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
 
 
 # ---------------------------------------------------------------- PUT /tasks/{id}
