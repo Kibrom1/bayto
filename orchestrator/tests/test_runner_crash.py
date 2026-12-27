@@ -2,11 +2,15 @@
 `active` forever with nobody told (found when the shipped modes crashed every runner on its first
 turn and the session just sat there)."""
 import asyncio
+import subprocess
 
 import pytest
 
 from orchestrator.api import runtime
-from orchestrator.models import Session
+from orchestrator.git_guard import save_baseline
+from orchestrator.models import Session, Task
+from orchestrator.reconcile import reconcile_on_startup
+from fakes import FakeSandboxProvider
 from test_api_sessions import _seed
 
 
@@ -59,3 +63,27 @@ async def test_a_clean_finish_or_cancel_is_ignored(live_sessionmaker):
     await t
     runtime._on_runner_done(t, sid, live_sessionmaker)
     assert await _status(live_sessionmaker, sid) == "active"
+
+
+@pytest.mark.parametrize("how", ["crash", "restart"])
+async def test_a_build_that_ends_without_a_result_leaves_no_planted_hook(live_sessionmaker, tmp_path, monkeypatch, how):
+    monkeypatch.setenv("BAYTO_FACTORY_ROOT", str(tmp_path / "factory"))
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    sid = await _session(live_sessionmaker, "active")
+    async with live_sessionmaker() as db:
+        (await db.get(Task, (await db.get(Session, sid)).task_id)).workspace = {"repo_path": str(repo), "base_branch": "main"}
+        await db.commit()
+    save_baseline(str(repo), tmp_path / "factory" / str(sid) / "git-guard.json")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho planted\n")
+    if how == "crash":
+        await _crash(live_sessionmaker, sid, RuntimeError("kaboom"))
+    else:
+        async def launch(_):
+            raise AssertionError("its sandbox is gone")
+        await reconcile_on_startup(FakeSandboxProvider(reconcile_result=[]), live_sessionmaker, launch,
+                                   lambda s: runtime.restore_git_settings(s, live_sessionmaker))
+    assert await _status(live_sessionmaker, sid) == ("failed" if how == "crash" else "orphaned")
+    assert not hook.exists()
