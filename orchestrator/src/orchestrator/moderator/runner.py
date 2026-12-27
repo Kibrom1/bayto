@@ -534,7 +534,7 @@ class ModeratorRunner:
 
     async def _accepted_before(self, session, follow_up: dict | None) -> str | None:
         """The test failure that the person let stand in the finished Build this one changes, in the words of its result."""
-        if not follow_up:
+        if not (follow_up or {}).get("session_id"):
             return None
         change = await session.scalar(
             select(Artifact.content_json).join(SessionRow, SessionRow.id == Artifact.session_id)
@@ -1282,7 +1282,8 @@ class ModeratorRunner:
         lines.append(f"Expected output: {task.output_type}")
         if task.success_criteria:
             lines.append(f"Success criteria: {task.success_criteria}")
-        if row.follow_up:
+        follow_up = row.follow_up or {}
+        if follow_up.get("question"):
             # Next to the task on purpose: the seats and the final write-up both work from this text.
             async with self._sessionmaker() as session:
                 answer = await session.scalar(
@@ -1308,6 +1309,12 @@ class ModeratorRunner:
                 lines.append(f"The person now asks a follow-up question: {row.follow_up['question']}\nThis session is only "
                              "about that question. Answer it directly. Do not go through the whole task again, and say so "
                              "if the question shows that the earlier answer was wrong.")
+        if follow_up.get("resumes"):
+            lines.append("An earlier session of this build was interrupted before it finished. The branch already has what "
+                         "that team had done: maybe some commits, maybe edits that are not committed yet, and nobody has "
+                         "checked them. Read the files as they are now, keep what is right, correct what is not and do the "
+                         "rest. Edits that are not committed still have to be. Test and review all of it, not only what "
+                         "this session adds.")
         ws = task.workspace or {}
         if ws and not self._pipeline:
             lines.append("The project is a git repository. If you have file tools, it is your working directory: read "
@@ -1446,18 +1453,19 @@ class ModeratorRunner:
                     select(Artifact.content_json, SessionRow.follow_up).join(SessionRow, SessionRow.id == Artifact.session_id)
                     .where(SessionRow.task_id == row.task_id, SessionRow.archived_at.is_(None), Artifact.type == "synthesis",
                            # the write-up of the build this one changes is already in the task text
-                           SessionRow.id.not_in([self._session_id, *([uuid.UUID(row.follow_up["session_id"])] if row.follow_up else [])]))
+                           SessionRow.id.not_in([self._session_id, *([uuid.UUID(row.follow_up["session_id"])] if (row.follow_up or {}).get("session_id") else [])]))
                     .order_by(SessionRow.started_at.desc().nulls_last())
                 )).all()
                 # The answer to a follow-up question is only about that question: go back to the one about the task.
                 earlier = []
                 for content, follow_up in rows:
-                    if follow_up and len(earlier) >= MAX_BUILD_FOLLOW_UPS:
+                    question = (follow_up or {}).get("question")
+                    if question and len(earlier) >= MAX_BUILD_FOLLOW_UPS:
                         continue
                     earlier.append(content)
-                    about = f" (newer, only about the follow-up question: {follow_up['question']})" if follow_up else ""
+                    about = f" (newer, only about the follow-up question: {question})" if question else ""
                     prev_summaries.append(f"Earlier synthesis{about}: {json.dumps(content)[:6000]}")
-                    if not follow_up:
+                    if not question:
                         break
                 # The newest is given above; older ones stay reachable through recall, within its budget.
                 given = {synthesis_text(c) for c in earlier}

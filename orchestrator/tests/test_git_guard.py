@@ -104,3 +104,17 @@ def test_tampering_found_on_resume_is_undone_and_still_reported_at_the_end(repo,
     assert restore_before_resume(str(repo), base) and not hook.exists()
     assert restore_before_resume(str(repo), base) == []
     assert any("post-checkout" in c for c in remembered_changes(base))
+
+
+def test_a_session_that_goes_on_with_an_interrupted_one_keeps_its_baseline(repo, tmp_path):
+    from orchestrator.git_guard import adopt_baseline, restore_before_resume
+    old, new = tmp_path / "old" / "git-guard.json", tmp_path / "new" / "git-guard.json"
+    save_baseline(str(repo), old)
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho planted\n")
+    adopt_baseline(old, new)
+    assert restore_before_resume(str(repo), new) and not hook.exists()
+    assert save_baseline(str(repo), new) is False
+    adopt_baseline(tmp_path / "gone" / "git-guard.json", tmp_path / "other" / "git-guard.json")  # deleted since: a new one is made
+    assert save_baseline(str(repo), tmp_path / "other" / "git-guard.json") is True

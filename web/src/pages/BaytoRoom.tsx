@@ -438,10 +438,16 @@ function Room({ sessionId }: { sessionId?: string }) {
         </div>
       </header>
 
-      {session.follow_up && (
+      {session.follow_up?.question && (
         <div className="notice follow-up-of">
           <strong>{isBuild ? 'Further change:' : 'Follow-up question:'}</strong> {session.follow_up.question}{' '}
           <Link to={`/room/${session.follow_up.session_id}`}>{isBuild ? 'See the earlier build' : 'See the earlier answer'}</Link>
+        </div>
+      )}
+      {session.follow_up?.resumes && (
+        <div className="notice follow-up-of">
+          This build goes on from the work an interrupted one left on its branch.{' '}
+          <Link to={`/room/${session.follow_up.resumes}`}>See the interrupted build</Link>
         </div>
       )}
       {confirmDelete && (
@@ -485,7 +491,7 @@ function Room({ sessionId }: { sessionId?: string }) {
           <p className="notice-line"><strong>This session failed.</strong> {friendlyFailure(session.failure_reason)}
             {!session.failure_reason && ' Check the orchestrator log on the Services page for the "failed to start" line.'}
             {' '}<Link to="/services">Open Services &amp; logs</Link></p>
-          {session.stop_reason === 'budget_exceeded' ? moreBudget : modeName !== 'build' && (
+          {session.stop_reason === 'budget_exceeded' ? moreBudget : (
             <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Retry with same team</button></p>
           )}
           {session.failure_reason && (
@@ -508,10 +514,8 @@ function Room({ sessionId }: { sessionId?: string }) {
       {status === 'orphaned' && (
         <div className="notice warn" role="status">
           <p className="notice-line"><strong>This session was interrupted.</strong> The app restarted while it was running, so its team is gone. The conversation so far is kept below.
-            {modeName !== 'build' && ' The new session is told what was said so far.'}</p>
-          {modeName !== 'build' && (
-            <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Continue with the same team</button></p>
-          )}
+            {isBuild ? ' A new session goes on from what it left on its branch, and checks that first.' : ' The new session is told what was said so far.'}</p>
+          <p className="notice-actions"><button type="button" className="btn primary" onClick={() => continueWithSameTeam()}>Continue with the same team</button></p>
         </div>
       )}
       {paused && (

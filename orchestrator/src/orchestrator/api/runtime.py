@@ -44,7 +44,7 @@ from ..floor import PipelineFloorPolicy, RaiseHandFloorPolicy, RoundRobinFloorPo
 from ..floor.scorer import HandRaiseScorer
 from ..mirror import MessageMirror
 from ..build_policy import MESSAGING_DENY, build_seat_tools, discussion_tools
-from ..git_guard import restore_before_resume, save_baseline
+from ..git_guard import adopt_baseline, restore_before_resume, save_baseline
 from ..workspace import build_branch_name, discussion_repo, prepare_branch
 from ..models import Agent, Mode, Session, SessionAgent, Task, TaskAttachment
 from ..moderator import ModeratorRunner, Summarizer, Synthesizer
@@ -271,7 +271,7 @@ async def launch_runner(
             session_row = await db.get(Session, session_id)
             mode_row = await db.get(Mode, session_row.mode_id)
             task_id = session_row.task_id
-            follow_up = session_row.follow_up
+            follow_up = session_row.follow_up or {}
             # Only the wrap-up is left (the person ended it): no agent speaks again, so no sandbox or branch is needed.
             winding_down = session_row.status in ("stopping", "cancelling")
             workspace = (await db.get(Task, task_id)).workspace
@@ -294,10 +294,14 @@ async def launch_runner(
             # Baseline of git's own config and hooks, kept outside the repo; a resume keeps the first one, and puts it
             # back before the host runs any git command there.
             guard_file = session_dir / "git-guard.json"
+            if follow_up.get("resumes"):
+                adopt_baseline(session_dir.parent / follow_up["resumes"] / "git-guard.json", guard_file)
             await asyncio.to_thread(restore_before_resume, repo_path, guard_file)
             await asyncio.to_thread(prepare_branch, repo_path, workspace.get("base_branch") or "main",
                                     build_branch_name(session_id),
-                                    earlier=build_branch_name(follow_up["session_id"]) if follow_up else None)
+                                    **{key: build_branch_name(follow_up[field])
+                                       for key, field in (("earlier", "session_id"), ("interrupted", "resumes"))
+                                       if follow_up.get(field)})
             await asyncio.to_thread(save_baseline, repo_path, guard_file)
             set_stage(session_id, "creating the sandbox")
         elif mode_config.floor_policy != "pipeline":

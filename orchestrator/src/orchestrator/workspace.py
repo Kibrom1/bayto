@@ -159,10 +159,12 @@ def _start_point(repo_path: str, base_branch: str, earlier: str | None) -> str:
     return base_branch if merged else earlier
 
 
-def prepare_branch(repo_path: str, base_branch: str, branch: str, *, earlier: str | None = None) -> bool:
+def prepare_branch(repo_path: str, base_branch: str, branch: str, *, earlier: str | None = None,
+                   interrupted: str | None = None) -> bool:
     """Put the repository on `branch`, ready for the sandbox to mount (B2). Returns True when the branch
     was created from `base_branch` (or from the `earlier` Build it changes), False when it already existed (a resumed
-    session).
+    session). `interrupted` is the branch of a Build that stopped half-way and that this one goes on with: it comes
+    before `earlier`, and edits its team had not committed come along.
 
     The sandbox mounts the real repository folder, so the branch has to be checked out there; a
     separate git worktree would not work, because its .git file points outside the mount. That is
@@ -174,12 +176,17 @@ def prepare_branch(repo_path: str, base_branch: str, branch: str, *, earlier: st
         raise WorkspaceError(rep.problems[0]["detail"])
     if rep.current_branch == branch:
         return False  # already there: a resumed session, and any unfinished edits are the team's own
-    if rep.dirty:
+    start = _start_point(repo_path, base_branch, earlier)
+    # A new branch at the commit that is checked out leaves every file as it is, so nothing can be lost or mixed.
+    in_place = rep.dirty and interrupted is not None and rep.current_branch == interrupted
+    if in_place or (interrupted and _start_point(repo_path, base_branch, interrupted) == interrupted):
+        start = interrupted
+    if rep.dirty and not in_place:
         shown = ", ".join(rep.dirty_files[:5])
         raise WorkspaceError(
             f"The repository has uncommitted changes ({shown}). Commit or stash them, then start the session again.")
     exists = _git(repo_path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
-    cmd = ("switch", branch) if exists else ("switch", "-c", branch, _start_point(repo_path, base_branch, earlier))
+    cmd = ("switch", branch) if exists else ("switch", "-c", branch, start)
     out = _git(repo_path, *cmd)
     if out.returncode != 0:
         raise WorkspaceError(f"git could not switch to {branch}: {out.stderr.strip()[:300]}")

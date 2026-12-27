@@ -91,7 +91,7 @@ export interface SessionDetailOut {
   stage?: string | null
   stage_seconds?: number | null
   /** What this session answers about an earlier one of the same task. */
-  follow_up?: { question: string; session_id: string } | null
+  follow_up?: { question?: string; session_id?: string; resumes?: string } | null
 }
 
 export async function listTasks(): Promise<Task[]> {

@@ -492,6 +492,30 @@ describe('BaytoRoom', () => {
     expect(screen.queryByRole('button', { name: /end & synthesize/i })).toBeNull()
   })
 
+  it('goes on with an interrupted Build, and says which one it goes on from', async () => {
+    const calls: string[] = []
+    const show = (over: object) => {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        const reply = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        if (init?.method === 'POST') { calls.push(url); return reply({ session: { id: 's2' } }) }
+        if (url === '/modes') return reply([{ id: 'm', name: 'build' }])
+        if (url.endsWith('/artifacts')) return reply({ artifacts: [] })
+        if (!url.startsWith('/sessions/')) return reply([])
+        return reply({ session: { id: 's1', task_id: 't', mode_id: 'm', status: 'orphaned', started_at: null, ended_at: null, round: 1, budget: null,
+          usage: { tokens_in: 1, tokens_out: 1, cost: 0 }, turn_counts: [], follow_up: null, ...over } })
+      }))
+      render(<MemoryRouter initialEntries={['/room/s1']}><Routes><Route path="/room/:sessionId" element={<BaytoRoom />} /></Routes></MemoryRouter>)
+    }
+    show({ status: 'needs_human', follow_up: { resumes: 's0' } })
+    expect(await screen.findByRole('link', { name: 'See the interrupted build' })).toHaveAttribute('href', '/room/s0')
+    expect(screen.queryByText('Further change:')).toBeNull()
+    cleanup()
+    show({})
+    expect(await screen.findByText(/goes on from what it left on its branch/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue with the same team' }))
+    await waitFor(() => expect(calls).toEqual(['/sessions/s1/continue', '/sessions/s2/start']))
+  })
+
   it('lets you answer a paused session and says the message waits for Resume', async () => {
     await renderWithStatus('needs_human')
     expect(screen.getByLabelText('Interject')).toBeEnabled()

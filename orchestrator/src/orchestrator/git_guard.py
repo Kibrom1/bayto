@@ -158,6 +158,17 @@ def restore_before_resume(repo_path: str, baseline_file: Path) -> list[str]:
     return changes
 
 
+def adopt_baseline(from_file: Path, baseline_file: Path) -> None:
+    """A session that goes on with an interrupted one's branch is checked against that one's baseline. A new baseline
+    would accept whatever the interrupted team did to git's settings."""
+    if baseline_file.exists() or not from_file.exists():
+        return
+    baseline_file.parent.mkdir(parents=True, exist_ok=True)
+    if _notes_file(from_file).exists():
+        _notes_file(baseline_file).write_bytes(_notes_file(from_file).read_bytes())
+    baseline_file.write_bytes(from_file.read_bytes())
+
+
 def remembered_changes(baseline_file: Path) -> list[str]:
     try:
         return list(json.loads(_notes_file(baseline_file).read_text()))
