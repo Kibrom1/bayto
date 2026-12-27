@@ -33,7 +33,7 @@ from acp import Envelope  # noqa: F401  (proves acp is a real dependency, kept f
 from . import auto_resume
 from .api import (agents_router, app_config_router, attachments_router, export_router, model_catalog_router, modes_router, pull_request_router,
                   search_router, sessions_router, tasks_router)
-from .api.runtime import launch_runner
+from .api.runtime import launch_runner, restore_git_settings
 from .auth import auth_middleware, router as auth_router
 from .db import get_sessionmaker
 from .floor.scorer import AnthropicHandRaiseScorer
@@ -76,7 +76,8 @@ async def lifespan(app: FastAPI):
         task.add_done_callback(relaunch_tasks.discard)
 
     try:
-        report = await reconcile_on_startup(sandbox_provider, sessionmaker, _relaunch)
+        report = await reconcile_on_startup(sandbox_provider, sessionmaker, _relaunch,
+                                            lambda session_id: restore_git_settings(session_id, sessionmaker))
         log.info("startup reconciliation: relaunched=%s skipped_orphaned=%s failed_to_launch=%s",
                  report.relaunched, report.skipped_orphaned, report.failed_to_launch)
     except Exception:

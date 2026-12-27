@@ -171,6 +171,25 @@ async def tell_session(session_runtimes: dict, sessionmaker: async_sessionmaker,
     return env
 
 
+async def restore_git_settings(session_id: uuid.UUID, sessionmaker: async_sessionmaker) -> None:
+    """A Build ended without its result being written, which is where changes to git's own settings are normally undone.
+    Undo them now: the person may use git next, or start another Build, whose new baseline would accept them.
+    Best effort: a problem here must not get in the way of marking the session."""
+    try:
+        guard_file = factory_root() / str(session_id) / "git-guard.json"
+        if not guard_file.exists():
+            return
+        async with sessionmaker() as db:
+            row = await db.get(Session, session_id)
+            task = await db.get(Task, row.task_id) if row else None
+        repo = ((task.workspace if task else None) or {}).get("repo_path")
+        changes = await asyncio.to_thread(restore_before_resume, repo, guard_file) if repo else []
+        if changes:
+            log.warning("session %s: undid changes to git's settings: %s", session_id, "; ".join(changes))
+    except Exception:
+        log.exception("session %s: could not check git's settings", session_id)
+
+
 def _on_runner_done(task: asyncio.Task, session_id: uuid.UUID, sessionmaker: async_sessionmaker) -> None:
     """A ModeratorRunner that dies with an exception used to vanish: the exception was only logged when
     the task was garbage-collected, and the session stayed `active` forever with no turns. Record it
@@ -192,6 +211,7 @@ def _on_runner_done(task: asyncio.Task, session_id: uuid.UUID, sessionmaker: asy
                                    subject_type="session", subject_id=session_id,
                                    detail={"reason": session_failures.get(session_id)})
                 await db.commit()
+        await restore_git_settings(session_id, sessionmaker)
 
     t = asyncio.get_running_loop().create_task(mark_failed())
     _failure_tasks.add(t)

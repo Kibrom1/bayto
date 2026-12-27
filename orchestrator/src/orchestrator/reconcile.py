@@ -72,11 +72,13 @@ async def reconcile_on_startup(
     sandbox_provider: SandboxProvider,
     sessionmaker: async_sessionmaker,
     launch_runner: Callable[[uuid.UUID], Awaitable[None]],
+    on_orphaned: Callable[[uuid.UUID], Awaitable[None]] | None = None,
 ) -> ReconcileReport:
     """`launch_runner` here is a `session_id -> None` closure (api.runtime.launch_runner's
     full signature, partially applied by the caller -- app.py's lifespan) so this module
     doesn't need to know about SandboxProvider factories, LLM seams or the in-process
-    registries; it only orchestrates *which* sessions get relaunched.
+    registries; it only orchestrates *which* sessions get relaunched. `on_orphaned` runs for each
+    session that is given up (runtime.restore_git_settings, which never raises).
 
     Per-session failure isolation: each relaunch attempt is wrapped in its own try/except
     so one session's problem (missing sandbox, bad mode file, whatever) never aborts
@@ -111,6 +113,8 @@ async def reconcile_on_startup(
                 await _mark_orphaned(sessionmaker, session_id)
                 report.skipped_orphaned.append(session_id)
                 log.warning("session %s orphaned at startup: no live sandbox for task %s", session_id, task_id)
+                if on_orphaned is not None:
+                    await on_orphaned(session_id)
                 continue
 
         try:
