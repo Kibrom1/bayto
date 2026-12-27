@@ -191,6 +191,45 @@ def test_resuming_on_the_build_branch_keeps_the_teams_unfinished_edits(repo):
     assert _head(repo) == "bayto/build-abcd1234" and (repo / "a.txt").read_text() == "half done"
 
 
+def _rev(repo, ref):
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", ref], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("committed", [True, False])  # False: stopped in the developer's first turn
+def test_a_build_goes_on_from_an_interrupted_one_with_its_uncommitted_edits(repo, committed):
+    old, new = "bayto/build-11111111", "bayto/build-22222222"
+    prepare_branch(str(repo), "main", old)
+    (repo / "half.py").write_text("done = 1\n")
+    _git(repo, "add", "half.py")
+    if committed:
+        _git(repo, "commit", "-qm", "half")
+        (repo / "half.py").write_text("done = 2\n")
+    left = (repo / "half.py").read_text()
+    with pytest.raises(WorkspaceError, match="uncommitted"):  # only for a Build that goes on with that one
+        prepare_branch(str(repo), "main", new, earlier=old)
+    assert prepare_branch(str(repo), "main", new, interrupted=old) is True
+    assert (repo / "half.py").read_text() == left and _rev(repo, new) == _rev(repo, old) == _rev(repo, "HEAD")
+
+
+def test_an_interrupted_builds_branch_is_used_without_touching_anyone_elses_edits(repo):
+    old = "bayto/build-11111111"
+    prepare_branch(str(repo), "main", old)
+    (repo / "half.py").write_text("done = 1\n")
+    _git(repo, "add", "half.py")
+    _git(repo, "commit", "-qm", "half")
+    _git(repo, "switch", "-q", "main")
+    (repo / "mine.py").write_text("x\n")
+    _git(repo, "add", "mine.py")
+    with pytest.raises(WorkspaceError, match="uncommitted"):
+        prepare_branch(str(repo), "main", "bayto/build-22222222", interrupted=old)
+    _git(repo, "rm", "-qf", "mine.py")
+    prepare_branch(str(repo), "main", "bayto/build-22222222", interrupted=old)
+    assert _rev(repo, "HEAD") == _rev(repo, old)
+    # Its branch is gone: from the Build it was changing.
+    prepare_branch(str(repo), "main", "bayto/build-33333333", interrupted="bayto/build-99999999", earlier=old)
+    assert _rev(repo, "HEAD") == _rev(repo, old)
+
+
 def test_prepare_branch_refuses_a_missing_base_and_a_bad_name(repo):
     with pytest.raises(WorkspaceError, match="no local branch"):
         prepare_branch(str(repo), "nope", "bayto/build-abcd1234")

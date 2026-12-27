@@ -310,3 +310,6 @@ A developer who is sent back should change something. When the recorded calls of
 
 ## 2026-12-24: choices left to the person are listed, and do not undo "ready to merge"
 A reviewer may approve and still leave a choice to the person. The write-up names those under `decisions`, and the result and the pull request draft list them as open issues. The status stays `ready_to_merge`: the tests passed and the reviewer approved, and `needs_you` would lose its meaning if any remark could set it. The list is written by a model, so an empty one does not prove that nothing is open.
+
+## 2026-12-26: an interrupted Build goes on from its half-done branch
+This replaces the earlier rule that an interrupted Build cannot be continued. The reason for that rule was that nobody had looked at the branch, so the new team is told exactly that: it plans again, keeps what is right and tests and reviews all of it. The new session has its own branch, started from the interrupted one's (`follow_up.resumes`), so the old branch stays as it was. Edits that were not committed come along only while the repository is still on the interrupted branch; anywhere else they may be the person's, and the start is refused as always. The new session takes over the interrupted one's baseline of git's settings, because a new baseline would accept whatever that team had changed.

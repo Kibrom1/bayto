@@ -1127,6 +1127,23 @@ async def test_build_turn_prompt_carries_the_task_workspace_and_the_verdict_cont
     assert "VERDICT: <word>" in prompt
 
 
+async def test_a_build_that_goes_on_from_an_interrupted_one_is_told_to_check_its_work(tmp_path, live_sessionmaker):
+    session_id, runner, _ = await _build_session(live_sessionmaker, tmp_path, {})
+    before = await runner._build_context(await runner._build_view())
+    async with live_sessionmaker() as db:
+        row = await db.get(Session, session_id)
+        stopped = Session(task_id=row.task_id, mode_id=row.mode_id, status="orphaned", rolling_summary="The plan was to edit b.py")
+        db.add(stopped)
+        await db.flush()
+        row.follow_up = {"resumes": str(stopped.id)}
+        await db.commit()
+
+    prompt = await runner._build_context(await runner._build_view())
+
+    assert "was interrupted before it finished" in prompt and "nobody has checked them" in prompt
+    assert "The plan was to edit b.py" in prompt and "further change" not in prompt and "interrupted" not in before
+
+
 async def test_a_build_asked_for_a_further_change_is_told_to_keep_the_earlier_work(tmp_path, live_sessionmaker):
     session_id, runner, _ = await _build_session(live_sessionmaker, tmp_path, {})
     async with live_sessionmaker() as db:

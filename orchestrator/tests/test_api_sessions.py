@@ -1158,7 +1158,7 @@ async def test_a_finished_team_can_be_asked_a_follow_up_question(client, live_se
 BUILD_FOUR = ("build-architect", "build-developer", "build-tester", "build-reviewer")
 
 
-async def test_a_finished_build_can_be_asked_for_a_further_change_but_an_interrupted_one_is_not_continued(client, live_sessionmaker):
+async def test_a_finished_build_can_be_asked_for_a_further_change_and_an_interrupted_one_goes_on_from_its_branch(client, live_sessionmaker):
     task_id, mode_id, agent_ids = await _seed(live_sessionmaker, mode_name="build", roles=BUILD_FOUR)
     async with live_sessionmaker() as db:
         old = Session(task_id=task_id, mode_id=mode_id, status="orphaned", budget={"max_cost": 2.0})
@@ -1168,7 +1168,21 @@ async def test_a_finished_build_can_be_asked_for_a_further_change_but_an_interru
             db.add(SessionAgent(session_id=old.id, agent_id=a, agent_version="1", seat_order=i))
         await db.commit()
         old_id = str(old.id)
-    assert (await client.post(f"/sessions/{old_id}/continue")).json()["detail"]["error"]["code"] == "build_not_continuable"
+    async def goes_on(sid):
+        made = await client.post(f"/sessions/{sid}/continue")
+        assert made.status_code == 201, made.text
+        return made.json()["session"]["id"], (await client.get(f"/sessions/{made.json()['session']['id']}")).json()["session"]["follow_up"]
+    assert (await goes_on(old_id))[1] is None  # nobody spoke: it left nothing to go on from
+    async with live_sessionmaker() as db:
+        (await db.get(Session, uuid.UUID(old_id))).follow_up = {"question": "Handle ø.", "session_id": "first"}
+        db.add(Turn(session_id=uuid.UUID(old_id), seq=1, speaker_id=agent_ids[0], content="VERDICT: planned"))
+        await db.commit()
+    again, follow_up = await goes_on(old_id)
+    assert follow_up == {"question": "Handle ø.", "session_id": "first", "resumes": old_id}
+    async with live_sessionmaker() as db:
+        (await db.get(Session, uuid.UUID(again))).status = "failed"  # before anybody spoke: still about the first one's branch
+        await db.commit()
+    assert (await goes_on(again))[1] == follow_up
     async with live_sessionmaker() as db:
         (await db.get(Session, uuid.UUID(old_id))).status = "finished"
         await db.commit()

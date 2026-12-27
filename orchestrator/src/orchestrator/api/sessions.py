@@ -231,8 +231,9 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
     """A new session with the same mode, team and budget, for a discussion that was interrupted (the app restarted)
     or failed, or for a question about the answer of a finished one. The old session's summary reaches the new one as
     earlier context on the task; with a question, its answer does too. For a finished Build the "question" is a further
-    change: the new session's branch starts from the earlier one's. An interrupted or failed Build is refused: a
-    half-done branch is not something to pick up blind."""
+    change: the new session's branch starts from the earlier one's. An interrupted or failed Build goes on from its
+    half-done branch (`resumes`), and the new team is told that nobody checked it. One that failed before anybody
+    spoke left nothing, so it is simply tried again."""
     async with sessionmaker() as db:
         old = await db.get(Session, session_id)
         if old is None:
@@ -245,16 +246,16 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
                                                     f"only an interrupted or failed session can be continued (this one is {old.status})"))
         mode_row = await db.get(Mode, old.mode_id)
         build = mode_row is not None and mode_row.name == "build"
-        if build and req is None:
-            raise HTTPException(409, detail=_error("build_not_continuable",
-                                                    "an interrupted Build can't be continued; start a new one from the task"))
         await _refuse_if_task_busy(db, old)
         seats = (await db.execute(select(SessionAgent).where(SessionAgent.session_id == session_id,
                                                               SessionAgent.removed_at.is_(None))
                                   .order_by(SessionAgent.seat_order))).scalars().all()
+        follow_up = {"question": req.question, "session_id": str(session_id)} if req else old.follow_up
+        if build and req is None and await db.scalar(select(Turn.id).where(Turn.session_id == session_id).limit(1)):
+            follow_up = {**(old.follow_up or {}), "resumes": str(session_id)}
         new = Session(task_id=old.task_id, mode_id=old.mode_id, status=STATUS_CREATED, budget=old.budget,
                       synthesis_model=old.synthesis_model,
-                      follow_up={"question": req.question, "session_id": str(session_id)} if req else old.follow_up)
+                      follow_up=follow_up)
         db.add(new)
         await db.flush()
         out = []
@@ -272,7 +273,7 @@ async def continue_session(session_id: uuid.UUID, req: ContinueRequest | None = 
                                                     "start a new Build from the task", "roster"))
         if len(out) < 2:
             raise HTTPException(422, detail=_error("roster_too_small", "fewer than two of its agents are still available"))
-        audit.emit(action="session.continued", summary="Asked the Build team for a further change" if build
+        audit.emit(action="session.continued", summary="Asked the Build team for a further change" if build and req
                    else f"Asked {len(out)} agents a follow-up question" if req
                    else f"Continued an interrupted session with {len(out)} agents",
                    task_id=old.task_id, session_id=new.id, subject_type="session", subject_id=new.id,
@@ -855,7 +856,8 @@ class SessionDetailOut(BaseModel):
     # Why a finished session ended (max_rounds, no_new_arguments, user_stop, ...); null while it runs.
     stop_reason: str | None = None
     archived_at: datetime | None = None
-    follow_up: dict | None = None  # {question, session_id}: what this session answers about an earlier one
+    follow_up: dict | None = None  # {question, session_id}: what this session answers about
+    # an earlier one; {resumes}: the interrupted Build whose branch it goes on with. Either or both
 
 
 class SessionDetailResponse(BaseModel):
