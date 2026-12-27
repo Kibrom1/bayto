@@ -3,6 +3,7 @@
 Not run against a real gateway: these tests cover the environment building, the catalogue and API rules, the argv/stdin the
 local provider builds, the sandbox-side script run with a fake `claude`, and the runner handing the override to one seat only."""
 import asyncio
+import json
 import os
 import subprocess
 import uuid
@@ -274,6 +275,22 @@ def test_a_turn_loads_only_the_tools_its_role_may_use_and_nothing_of_the_account
     # The sandbox puts its own CLAUDE.md one folder above the project; with it, a project's AGENTS.md is never read.
     parent = (home / "work" / "app").resolve().parent
     assert f'--settings {{"claudeMdExcludes":["{parent}/CLAUDE.md"]}}' in args
+
+
+@pytest.mark.parametrize("own_notes", [False, True])
+def test_a_turn_leaves_out_the_instructions_aidlc_put_into_the_repository(tmp_path, own_notes):
+    """They are for the person's Claude Code, cost more than the turn itself, and stop AGENTS.md from being read."""
+    home = _fake_home(tmp_path, "claude-haiku-5-5")
+    app = (home / "work" / "app").resolve()
+    (app / ".claude" / "rules").mkdir(parents=True)
+    (app / ".claude" / "rules" / "aidlc.md").write_text("@../../aidlc/memory.md\n")
+    (app / ".claude" / "CLAUDE.md").write_text("Use tabs.\n" if own_notes else "@.claude/rules/aidlc.md\n\n# AI-DLC\n")
+    done = _run_script(home, TURN_SCRIPT, ["dev"], "hello\n")
+    assert done.returncode == 0, done.stderr
+    left_out = [f"{app.parent}/CLAUDE.md", f"{app}/.claude/rules/aidlc.md"]
+    if not own_notes:  # a .claude/CLAUDE.md that does not import AI-DLC is the person's own, and agents keep it
+        left_out.append(f"{app}/.claude/CLAUDE.md")
+    assert json.dumps({"claudeMdExcludes": left_out}, separators=(",", ":")) in done.stdout.splitlines()[0]
 
 
 def test_script_refuses_a_variable_that_is_not_anthropic(tmp_path):
